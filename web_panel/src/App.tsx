@@ -5,12 +5,10 @@ const queryClient = new QueryClient();
 
 function HomePage() {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 text-slate-900">
+    <main className="flex min-h-screen items-center justify-center bg-canvas text-ink">
       <div className="text-center">
-        <h1 className="text-3xl font-semibold tracking-tight">Subah Admin Panel</h1>
-        <p className="mt-2 text-sm text-slate-600">
-          Freshness, delivered every morning.
-        </p>
+        <h1 className="text-3xl font-semibold tracking-tight text-primary-dark">Subah Admin Panel</h1>
+        <p className="mt-2 text-sm text-ink-secondary">Freshness, delivered every morning.</p>
       </div>
     </main>
   );

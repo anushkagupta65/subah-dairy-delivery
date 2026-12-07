@@ -26,3 +26,8 @@ Findings and fixes:
 | 6 | Docs named in lowercase vs. requested convention | Renamed to `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, etc. (docs phase) |
 
 Not changed (judged sound): monorepo layout, GetX feature-first Flutter structure, Express app/env/error-handler setup, Tailwind v4 via `@tailwindcss/vite`.
+
+### Phase 2 — Design System (Completed)
+- Flutter: `lib/app/core/theme/` (colors, typography, spacing/radius/sizes, Material 3 `AppTheme.light`) and `lib/app/core/widgets/` (`AppButton`, `AppTextField`, `AppCard`, `AppStatusBadge`, `AppLoadingView`, `AppMessageView.empty/.error`, `AppSectionHeader`). `main.dart` now uses `AppTheme.light`. Widget tests added in `test/design_system_test.dart`.
+- Web: tokens in `src/styles/tokens.css` exposed to Tailwind v4 via `@theme`; UI kit in `src/components/ui/` (`Button`, `Input`, `Card`, `Badge`, `Table`, `Spinner`, `EmptyState`, `PageHeader`); responsive `src/layouts/AdminLayout.tsx`; `cn` helper.
+- No feature screens built.
