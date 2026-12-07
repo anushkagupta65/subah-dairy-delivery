@@ -31,3 +31,8 @@ Not changed (judged sound): monorepo layout, GetX feature-first Flutter structur
 - Flutter: `lib/app/core/theme/` (colors, typography, spacing/radius/sizes, Material 3 `AppTheme.light`) and `lib/app/core/widgets/` (`AppButton`, `AppTextField`, `AppCard`, `AppStatusBadge`, `AppLoadingView`, `AppMessageView.empty/.error`, `AppSectionHeader`). `main.dart` now uses `AppTheme.light`. Widget tests added in `test/design_system_test.dart`.
 - Web: tokens in `src/styles/tokens.css` exposed to Tailwind v4 via `@theme`; UI kit in `src/components/ui/` (`Button`, `Input`, `Card`, `Badge`, `Table`, `Spinner`, `EmptyState`, `PageHeader`); responsive `src/layouts/AdminLayout.tsx`; `cn` helper.
 - No feature screens built.
+
+### Phase 3 — Database Architecture (Completed)
+- `backend/prisma/schema.prisma`: 33 models across identity/auth, customers/riders/addresses, catalogue, subscriptions, add-on orders, wallet & payments, routes, deliveries, offline sync, offers/streaks/rewards and administration. See `docs/DATABASE_SCHEMA.md`.
+- Migration `20261207190851_init_domain_schema` adds hand-written CHECK constraints (positive quantities/amounts, ledger balance arithmetic, single item source, IST-only config), partial unique indexes (one default address, one open pause) and append-only triggers on the wallet and reward ledgers.
+- Applied to a local PostgreSQL 16 database (Homebrew, not Docker). Smoke-tested: bad ledger maths, duplicate payment credit, ledger UPDATE and duplicate webhook are all rejected by the database.

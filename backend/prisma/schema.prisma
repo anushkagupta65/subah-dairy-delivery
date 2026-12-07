@@ -1,3 +1,19 @@
+// =============================================================================
+// Subah — PostgreSQL schema
+//
+// Conventions (see docs/DATABASE_SCHEMA.md):
+//   * Primary keys are UUIDs.
+//   * Instants are `timestamptz` (stored in UTC).
+//   * Business dates (delivery date, skip date, pause range) are `DATE` values
+//     already resolved in the Asia/Kolkata business timezone.
+//   * Money is `DECIMAL(12,2)` in INR. Never Float.
+//   * Ledgers (wallet, rewards, delivery events, sync records) are append-only.
+//   * Rows that customers/riders produce from intermittent devices carry a
+//     client-generated idempotency key with a unique constraint.
+//   * Historical rows (delivery items, order items) snapshot product name,
+//     unit and price so later catalogue edits never rewrite history.
+// =============================================================================
+
 generator client {
   provider = "prisma-client-js"
 }
@@ -7,4 +23,1029 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Domain models will be added in subsequent database schema tasks.
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  CONSUMER
+  RIDER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+enum OtpPurpose {
+  LOGIN
+  PHONE_CHANGE
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum SubscriptionFrequency {
+  DAILY
+  ALTERNATE_DAYS
+  CUSTOM_WEEKDAYS
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAUSED
+  CANCELLED
+}
+
+enum SubscriptionChangeType {
+  CREATED
+  QUANTITY_CHANGED
+  SCHEDULE_CHANGED
+  ADDRESS_CHANGED
+  PAUSED
+  RESUMED
+  SKIPPED
+  UNSKIPPED
+  CANCELLED
+}
+
+enum AddonOrderStatus {
+  PLACED
+  CANCELLED
+  FULFILLED
+  FAILED
+}
+
+enum WalletTransactionType {
+  CREDIT
+  DEBIT
+}
+
+enum WalletTransactionCategory {
+  TOP_UP
+  DELIVERY_CHARGE
+  ADDON_CHARGE
+  REFUND
+  ADMIN_CREDIT
+  ADMIN_DEBIT
+  OFFER_CASHBACK
+  REWARD_REDEMPTION
+  REVERSAL
+}
+
+enum PaymentProvider {
+  RAZORPAY
+  MANUAL
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+enum DeliveryStatus {
+  SCHEDULED
+  OUT_FOR_DELIVERY
+  DELIVERED
+  FAILED
+  SKIPPED
+  CANCELLED
+}
+
+enum DeliveryFailureReason {
+  CUSTOMER_UNAVAILABLE
+  ADDRESS_NOT_FOUND
+  INSUFFICIENT_BALANCE
+  PRODUCT_UNAVAILABLE
+  REFUSED
+  OTHER
+}
+
+enum DeliveryEventSource {
+  SYSTEM
+  RIDER_APP
+  OFFLINE_SYNC
+  ADMIN
+}
+
+enum DeliveryProofType {
+  PHOTO
+  SIGNATURE
+  OTP
+}
+
+enum SyncAction {
+  MARK_OUT_FOR_DELIVERY
+  MARK_DELIVERED
+  MARK_FAILED
+  ATTACH_PROOF
+}
+
+enum SyncStatus {
+  APPLIED
+  DUPLICATE
+  REJECTED
+  CONFLICT
+}
+
+enum OfferType {
+  PERCENT_DISCOUNT
+  FLAT_DISCOUNT
+  WALLET_CASHBACK
+}
+
+enum RewardType {
+  STREAK_MILESTONE
+  REFERRAL
+  PROMOTIONAL
+}
+
+enum RewardTransactionType {
+  EARNED
+  REDEEMED
+  EXPIRED
+  ADJUSTED
+}
+
+enum ComplaintCategory {
+  MISSED_DELIVERY
+  WRONG_ITEM
+  QUALITY_ISSUE
+  DAMAGED_PACKAGE
+  BILLING
+  RIDER_BEHAVIOUR
+  OTHER
+}
+
+enum ComplaintStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+  REJECTED
+}
+
+// -----------------------------------------------------------------------------
+// Identity & authentication
+// -----------------------------------------------------------------------------
+
+/// Every person who can sign in. Exactly one role per account; role-specific
+/// data lives in CustomerProfile / RiderProfile.
+model User {
+  id          String     @id @default(uuid()) @db.Uuid
+  /// E.164 phone number, e.g. +919876543210. Primary login identifier.
+  phone       String     @unique @db.VarChar(16)
+  email       String?    @unique @db.VarChar(254)
+  fullName    String?    @db.VarChar(120)
+  role        UserRole
+  status      UserStatus @default(ACTIVE)
+  lastLoginAt DateTime?  @db.Timestamptz(3)
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @db.Timestamptz(3)
+
+  customerProfile CustomerProfile?
+  riderProfile    RiderProfile?
+  sessions        AuthSession[]
+
+  // Actor relations (who did what) — kept for audit, never cascade-deleted.
+  walletTransactionsCreated WalletTransaction[]     @relation("WalletTransactionCreatedBy")
+  walletAdjustments         WalletAdjustment[]      @relation("WalletAdjustmentAdmin")
+  subscriptionChanges       SubscriptionChangeLog[] @relation("SubscriptionChangeActor")
+  pausesCreated             SubscriptionPause[]     @relation("SubscriptionPauseCreatedBy")
+  deliveryEvents            DeliveryEvent[]         @relation("DeliveryEventActor")
+  configurationsUpdated     DeliveryConfiguration[] @relation("DeliveryConfigurationUpdatedBy")
+  complaintsAssigned        Complaint[]             @relation("ComplaintAssignee")
+  riderAssignmentsCreated   RiderAssignment[]       @relation("RiderAssignmentCreatedBy")
+  offersCreated             Offer[]                 @relation("OfferCreatedBy")
+  auditLogs                 AuditLog[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+/// One OTP challenge. Only a hash of the code is stored.
+model OtpChallenge {
+  id          String     @id @default(uuid()) @db.Uuid
+  phone       String     @db.VarChar(16)
+  purpose     OtpPurpose @default(LOGIN)
+  codeHash    String     @db.VarChar(255)
+  attempts    Int        @default(0) @db.SmallInt
+  maxAttempts Int        @default(5) @db.SmallInt
+  expiresAt   DateTime   @db.Timestamptz(3)
+  consumedAt  DateTime?  @db.Timestamptz(3)
+  requestIp   String?    @db.VarChar(45)
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+
+  @@index([phone, purpose, createdAt(sort: Desc)])
+  @@index([expiresAt])
+  @@map("otp_challenges")
+}
+
+/// Refresh-token session per device. Only the token hash is stored.
+model AuthSession {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String    @unique @db.VarChar(255)
+  deviceId         String?   @db.VarChar(128)
+  userAgent        String?   @db.VarChar(512)
+  expiresAt        DateTime  @db.Timestamptz(3)
+  revokedAt        DateTime? @db.Timestamptz(3)
+  lastUsedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@map("auth_sessions")
+}
+
+// -----------------------------------------------------------------------------
+// Customers, riders & addresses
+// -----------------------------------------------------------------------------
+
+model CustomerProfile {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @unique @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  user               User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  addresses          Address[]
+  wallet             Wallet?
+  subscriptions      Subscription[]
+  addonOrders        AddonOrder[]
+  deliveries         Delivery[]
+  payments           Payment[]
+  offerRedemptions   OfferRedemption[]
+  streak             CustomerStreak?
+  rewardTransactions RewardTransaction[]
+  walletAdjustments  WalletAdjustment[]
+  complaints         Complaint[]
+
+  @@map("customer_profiles")
+}
+
+model Address {
+  id                   String    @id @default(uuid()) @db.Uuid
+  customerId           String    @db.Uuid
+  label                String?   @db.VarChar(40)
+  line1                String    @db.VarChar(200)
+  line2                String?   @db.VarChar(200)
+  landmark             String?   @db.VarChar(120)
+  city                 String    @db.VarChar(80)
+  state                String    @db.VarChar(80)
+  pincode              String    @db.VarChar(10)
+  latitude             Decimal?  @db.Decimal(9, 6)
+  longitude            Decimal?  @db.Decimal(9, 6)
+  deliveryInstructions String?   @db.VarChar(500)
+  isDefault            Boolean   @default(false)
+  /// Soft delete: addresses referenced by history are archived, not removed.
+  archivedAt           DateTime? @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+
+  customer      CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  subscriptions Subscription[]
+  addonOrders   AddonOrder[]
+  deliveries    Delivery[]
+  routeStop     RouteStop?
+
+  @@index([customerId])
+  @@index([pincode])
+  @@map("addresses")
+}
+
+model RiderProfile {
+  id            String   @id @default(uuid()) @db.Uuid
+  userId        String   @unique @db.Uuid
+  vehicleNumber String?  @db.VarChar(20)
+  isAvailable   Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  assignments RiderAssignment[]
+  deliveries  Delivery[]
+  syncRecords DeliverySyncRecord[]
+  proofs      DeliveryProof[]
+
+  @@map("rider_profiles")
+}
+
+// -----------------------------------------------------------------------------
+// Catalogue
+// -----------------------------------------------------------------------------
+
+model Product {
+  id               String    @id @default(uuid()) @db.Uuid
+  sku              String    @unique @db.VarChar(40)
+  name             String    @db.VarChar(120)
+  description      String?
+  category         String    @db.VarChar(60)
+  /// Display unit, e.g. "500 ml", "1 kg".
+  unitLabel        String    @db.VarChar(30)
+  /// Current price per unit. Historical prices are snapshotted on items.
+  unitPrice        Decimal   @db.Decimal(12, 2)
+  imageUrl         String?   @db.VarChar(1024)
+  isSubscribable   Boolean   @default(true)
+  isAddonAvailable Boolean   @default(true)
+  isActive         Boolean   @default(true)
+  sortOrder        Int       @default(0)
+  archivedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  subscriptions   Subscription[]
+  addonOrderItems AddonOrderItem[]
+  deliveryItems   DeliveryItem[]
+
+  @@index([isActive, category, sortOrder])
+  @@map("products")
+}
+
+// -----------------------------------------------------------------------------
+// Subscriptions
+// -----------------------------------------------------------------------------
+
+/// A recurring order for one product at one address. A customer may hold many.
+model Subscription {
+  id          String                @id @default(uuid()) @db.Uuid
+  customerId  String                @db.Uuid
+  productId   String                @db.Uuid
+  addressId   String                @db.Uuid
+  quantity    Int                   @db.SmallInt
+  frequency   SubscriptionFrequency
+  status      SubscriptionStatus    @default(ACTIVE)
+  /// First business date (IST) on which deliveries may be generated.
+  startDate   DateTime              @db.Date
+  /// Optional last business date (inclusive).
+  endDate     DateTime?             @db.Date
+  cancelledAt DateTime?             @db.Timestamptz(3)
+  /// Optimistic-concurrency counter; increment on every write.
+  version     Int                   @default(0)
+  createdAt   DateTime              @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime              @updatedAt @db.Timestamptz(3)
+
+  customer      CustomerProfile         @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  product       Product                 @relation(fields: [productId], references: [id], onDelete: Restrict)
+  address       Address                 @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  weekdays      SubscriptionWeekday[]
+  pauses        SubscriptionPause[]
+  skips         SubscriptionSkip[]
+  changes       SubscriptionChangeLog[]
+  deliveryItems DeliveryItem[]
+
+  @@index([customerId, status])
+  @@index([status, startDate])
+  @@index([productId])
+  @@index([addressId])
+  @@map("subscriptions")
+}
+
+/// Selected weekdays for CUSTOM_WEEKDAYS subscriptions.
+model SubscriptionWeekday {
+  subscriptionId String  @db.Uuid
+  weekday        Weekday
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@id([subscriptionId, weekday])
+  @@map("subscription_weekdays")
+}
+
+/// A pause window (inclusive business dates). `endDate` null = until resumed.
+model SubscriptionPause {
+  id             String    @id @default(uuid()) @db.Uuid
+  subscriptionId String    @db.Uuid
+  startDate      DateTime  @db.Date
+  endDate        DateTime? @db.Date
+  reason         String?   @db.VarChar(300)
+  /// Set when the pause is withdrawn/ended early; the row is kept.
+  cancelledAt    DateTime? @db.Timestamptz(3)
+  createdById    String    @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(3)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation("SubscriptionPauseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, startDate, endDate])
+  @@map("subscription_pauses")
+}
+
+/// A single skipped business date.
+model SubscriptionSkip {
+  id             String   @id @default(uuid()) @db.Uuid
+  subscriptionId String   @db.Uuid
+  skipDate       DateTime @db.Date
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, skipDate])
+  @@index([skipDate])
+  @@map("subscription_skips")
+}
+
+/// Append-only audit of every subscription mutation, including the business
+/// date from which it takes effect (derived from the 8 PM IST cutoff).
+model SubscriptionChangeLog {
+  id             String                 @id @default(uuid()) @db.Uuid
+  subscriptionId String                 @db.Uuid
+  changeType     SubscriptionChangeType
+  previousValue  Json?
+  newValue       Json?
+  effectiveDate  DateTime               @db.Date
+  actorId        String                 @db.Uuid
+  createdAt      DateTime               @default(now()) @db.Timestamptz(3)
+
+  subscription Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  actor        User         @relation("SubscriptionChangeActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([subscriptionId, createdAt])
+  @@map("subscription_change_logs")
+}
+
+// -----------------------------------------------------------------------------
+// One-time add-on orders
+// -----------------------------------------------------------------------------
+
+model AddonOrder {
+  id             String           @id @default(uuid()) @db.Uuid
+  customerId     String           @db.Uuid
+  addressId      String           @db.Uuid
+  deliveryDate   DateTime         @db.Date
+  status         AddonOrderStatus @default(PLACED)
+  totalAmount    Decimal          @db.Decimal(12, 2)
+  /// Client-generated key so a retried "place order" never duplicates.
+  idempotencyKey String           @unique @db.VarChar(64)
+  cancelledAt    DateTime?        @db.Timestamptz(3)
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime         @updatedAt @db.Timestamptz(3)
+
+  customer CustomerProfile  @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  address  Address          @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  items    AddonOrderItem[]
+
+  @@index([customerId, deliveryDate])
+  @@index([deliveryDate, status])
+  @@map("addon_orders")
+}
+
+model AddonOrderItem {
+  id           String  @id @default(uuid()) @db.Uuid
+  addonOrderId String  @db.Uuid
+  productId    String  @db.Uuid
+  productName  String  @db.VarChar(120)
+  unitLabel    String  @db.VarChar(30)
+  quantity     Int     @db.SmallInt
+  unitPrice    Decimal @db.Decimal(12, 2)
+  lineTotal    Decimal @db.Decimal(12, 2)
+
+  addonOrder    AddonOrder     @relation(fields: [addonOrderId], references: [id], onDelete: Cascade)
+  product       Product        @relation(fields: [productId], references: [id], onDelete: Restrict)
+  deliveryItems DeliveryItem[]
+
+  @@unique([addonOrderId, productId])
+  @@map("addon_order_items")
+}
+
+// -----------------------------------------------------------------------------
+// Wallet & payments
+// -----------------------------------------------------------------------------
+
+/// Prepaid INR wallet. `balance` is a cached projection of the ledger and is
+/// only changed in the same DB transaction that inserts a WalletTransaction.
+model Wallet {
+  id         String   @id @default(uuid()) @db.Uuid
+  customerId String   @unique @db.Uuid
+  balance    Decimal  @default(0) @db.Decimal(12, 2)
+  currency   String   @default("INR") @db.Char(3)
+  /// Optimistic-concurrency counter for balance updates.
+  version    Int      @default(0)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+
+  customer     CustomerProfile     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  transactions WalletTransaction[]
+  payments     Payment[]
+
+  @@map("wallets")
+}
+
+/// Immutable wallet ledger entry. `amount` is always positive; `type` gives the
+/// direction. Corrections are new REVERSAL rows pointing at the original.
+model WalletTransaction {
+  id             String                    @id @default(uuid()) @db.Uuid
+  walletId       String                    @db.Uuid
+  type           WalletTransactionType
+  category       WalletTransactionCategory
+  amount         Decimal                   @db.Decimal(12, 2)
+  balanceBefore  Decimal                   @db.Decimal(12, 2)
+  balanceAfter   Decimal                   @db.Decimal(12, 2)
+  description    String?                   @db.VarChar(300)
+  /// Deterministic key, e.g. `payment:<id>`, `delivery:<id>`, `reversal:<txId>`.
+  /// Guarantees a business event is applied to the ledger at most once.
+  idempotencyKey String                    @unique @db.VarChar(128)
+  /// Set when the transaction settles a payment (at most once per payment).
+  paymentId      String?                   @unique @db.Uuid
+  /// Set when the transaction reverses another one (at most once).
+  reversalOfId   String?                   @unique @db.Uuid
+  createdById    String?                   @db.Uuid
+  createdAt      DateTime                  @default(now()) @db.Timestamptz(3)
+
+  wallet            Wallet             @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  payment           Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  reversalOf        WalletTransaction? @relation("WalletTransactionReversal", fields: [reversalOfId], references: [id], onDelete: Restrict)
+  reversedBy        WalletTransaction? @relation("WalletTransactionReversal")
+  createdBy         User?              @relation("WalletTransactionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  delivery          Delivery?
+  adjustment        WalletAdjustment?
+  offerRedemption   OfferRedemption?
+  rewardTransaction RewardTransaction?
+  complaint         Complaint?
+
+  @@index([walletId, createdAt(sort: Desc)])
+  @@index([category, createdAt])
+  @@map("wallet_transactions")
+}
+
+/// A payment-gateway order used to top up the wallet.
+model Payment {
+  id                String          @id @default(uuid()) @db.Uuid
+  customerId        String          @db.Uuid
+  walletId          String          @db.Uuid
+  provider          PaymentProvider
+  providerOrderId   String          @db.VarChar(100)
+  providerPaymentId String?         @db.VarChar(100)
+  amount            Decimal         @db.Decimal(12, 2)
+  currency          String          @default("INR") @db.Char(3)
+  status            PaymentStatus   @default(CREATED)
+  failureReason     String?         @db.VarChar(300)
+  offerId           String?         @db.Uuid
+  succeededAt       DateTime?       @db.Timestamptz(3)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt         DateTime        @updatedAt @db.Timestamptz(3)
+
+  customer          CustomerProfile       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  wallet            Wallet                @relation(fields: [walletId], references: [id], onDelete: Restrict)
+  offer             Offer?                @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  walletTransaction WalletTransaction?
+  webhookEvents     PaymentWebhookEvent[]
+  offerRedemption   OfferRedemption?
+
+  @@unique([provider, providerOrderId])
+  @@unique([provider, providerPaymentId])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+/// Raw gateway callback. The (provider, providerEventId) unique constraint
+/// makes duplicate deliveries of the same webhook a no-op.
+model PaymentWebhookEvent {
+  id              String             @id @default(uuid()) @db.Uuid
+  provider        PaymentProvider
+  providerEventId String             @db.VarChar(100)
+  eventType       String             @db.VarChar(80)
+  payload         Json
+  signatureValid  Boolean
+  status          WebhookEventStatus @default(RECEIVED)
+  errorMessage    String?            @db.VarChar(500)
+  paymentId       String?            @db.Uuid
+  receivedAt      DateTime           @default(now()) @db.Timestamptz(3)
+  processedAt     DateTime?          @db.Timestamptz(3)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@unique([provider, providerEventId])
+  @@index([status, receivedAt])
+  @@index([paymentId])
+  @@map("payment_webhook_events")
+}
+
+/// Generic API idempotency store for client-retried mutations.
+model IdempotencyRecord {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @db.Uuid
+  key            String   @db.VarChar(128)
+  endpoint       String   @db.VarChar(200)
+  requestHash    String   @db.VarChar(128)
+  responseStatus Int?     @db.SmallInt
+  responseBody   Json?
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  expiresAt      DateTime @db.Timestamptz(3)
+
+  @@unique([userId, key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+// -----------------------------------------------------------------------------
+// Routes & riders
+// -----------------------------------------------------------------------------
+
+model Route {
+  id          String   @id @default(uuid()) @db.Uuid
+  code        String   @unique @db.VarChar(20)
+  name        String   @db.VarChar(120)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+
+  stops       RouteStop[]
+  assignments RiderAssignment[]
+  deliveries  Delivery[]
+
+  @@map("routes")
+}
+
+/// Standing membership of an address in a route, in visiting order.
+/// An address belongs to at most one route.
+model RouteStop {
+  id        String   @id @default(uuid()) @db.Uuid
+  routeId   String   @db.Uuid
+  addressId String   @unique @db.Uuid
+  sequence  Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  route   Route   @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  address Address @relation(fields: [addressId], references: [id], onDelete: Restrict)
+
+  @@index([routeId, sequence])
+  @@map("route_stops")
+}
+
+/// Which rider runs which route on a given business date.
+model RiderAssignment {
+  id           String   @id @default(uuid()) @db.Uuid
+  routeId      String   @db.Uuid
+  riderId      String   @db.Uuid
+  deliveryDate DateTime @db.Date
+  createdById  String   @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @db.Timestamptz(3)
+
+  route      Route        @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  rider      RiderProfile @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  createdBy  User         @relation("RiderAssignmentCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  deliveries Delivery[]
+
+  @@unique([routeId, deliveryDate])
+  @@index([riderId, deliveryDate])
+  @@map("rider_assignments")
+}
+
+// -----------------------------------------------------------------------------
+// Deliveries
+// -----------------------------------------------------------------------------
+
+/// One drop at one address on one business date, aggregating every
+/// subscription and add-on item due there. Route/rider/address details are
+/// snapshotted when the day's manifest is generated.
+model Delivery {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  customerId          String                 @db.Uuid
+  addressId           String                 @db.Uuid
+  deliveryDate        DateTime               @db.Date
+  status              DeliveryStatus         @default(SCHEDULED)
+  routeId             String?                @db.Uuid
+  riderAssignmentId   String?                @db.Uuid
+  riderId             String?                @db.Uuid
+  stopSequence        Int?
+  addressSnapshot     Json
+  totalAmount         Decimal                @db.Decimal(12, 2)
+  failureReason       DeliveryFailureReason?
+  notes               String?                @db.VarChar(500)
+  /// Set at the 7 AM IST lockout; customer/admin edits are refused after it.
+  lockedAt            DateTime?              @db.Timestamptz(3)
+  outForDeliveryAt    DateTime?              @db.Timestamptz(3)
+  completedAt         DateTime?              @db.Timestamptz(3)
+  /// Ledger entry charging the customer for this delivery (at most one).
+  chargeTransactionId String?                @unique @db.Uuid
+  version             Int                    @default(0)
+  createdAt           DateTime               @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime               @updatedAt @db.Timestamptz(3)
+
+  customer          CustomerProfile      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  address           Address              @relation(fields: [addressId], references: [id], onDelete: Restrict)
+  route             Route?               @relation(fields: [routeId], references: [id], onDelete: Restrict)
+  riderAssignment   RiderAssignment?     @relation(fields: [riderAssignmentId], references: [id], onDelete: Restrict)
+  rider             RiderProfile?        @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  chargeTransaction WalletTransaction?   @relation(fields: [chargeTransactionId], references: [id], onDelete: Restrict)
+  items             DeliveryItem[]
+  proofs            DeliveryProof[]
+  events            DeliveryEvent[]
+  syncRecords       DeliverySyncRecord[]
+  complaints        Complaint[]
+
+  @@unique([addressId, deliveryDate])
+  @@index([deliveryDate, status])
+  @@index([riderId, deliveryDate, stopSequence])
+  @@index([routeId, deliveryDate])
+  @@index([customerId, deliveryDate(sort: Desc)])
+  @@map("deliveries")
+}
+
+/// A line on a delivery, sourced from either a subscription or an add-on item.
+/// Product name, unit and price are snapshotted.
+model DeliveryItem {
+  id               String  @id @default(uuid()) @db.Uuid
+  deliveryId       String  @db.Uuid
+  productId        String  @db.Uuid
+  subscriptionId   String? @db.Uuid
+  addonOrderItemId String? @db.Uuid
+  productName      String  @db.VarChar(120)
+  unitLabel        String  @db.VarChar(30)
+  quantity         Int     @db.SmallInt
+  unitPrice        Decimal @db.Decimal(12, 2)
+  lineTotal        Decimal @db.Decimal(12, 2)
+
+  delivery       Delivery        @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id], onDelete: Restrict)
+  subscription   Subscription?   @relation(fields: [subscriptionId], references: [id], onDelete: Restrict)
+  addonOrderItem AddonOrderItem? @relation(fields: [addonOrderItemId], references: [id], onDelete: Restrict)
+
+  @@unique([deliveryId, subscriptionId])
+  @@unique([deliveryId, addonOrderItemId])
+  @@index([subscriptionId])
+  @@index([productId])
+  @@map("delivery_items")
+}
+
+model DeliveryProof {
+  id            String            @id @default(uuid()) @db.Uuid
+  deliveryId    String            @db.Uuid
+  riderId       String            @db.Uuid
+  type          DeliveryProofType
+  fileUrl       String?           @db.VarChar(1024)
+  latitude      Decimal?          @db.Decimal(9, 6)
+  longitude     Decimal?          @db.Decimal(9, 6)
+  /// Device time of capture (may precede upload when offline).
+  capturedAt    DateTime          @db.Timestamptz(3)
+  /// Client-generated id so re-uploads are idempotent.
+  clientProofId String            @unique @db.VarChar(64)
+  createdAt     DateTime          @default(now()) @db.Timestamptz(3)
+
+  delivery Delivery     @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  rider    RiderProfile @relation(fields: [riderId], references: [id], onDelete: Restrict)
+
+  @@index([deliveryId])
+  @@map("delivery_proofs")
+}
+
+/// Append-only status history for a delivery.
+model DeliveryEvent {
+  id         String              @id @default(uuid()) @db.Uuid
+  deliveryId String              @db.Uuid
+  fromStatus DeliveryStatus?
+  toStatus   DeliveryStatus
+  source     DeliveryEventSource
+  actorId    String?             @db.Uuid
+  note       String?             @db.VarChar(500)
+  occurredAt DateTime            @db.Timestamptz(3)
+  createdAt  DateTime            @default(now()) @db.Timestamptz(3)
+
+  delivery Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  actor    User?    @relation("DeliveryEventActor", fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([deliveryId, occurredAt])
+  @@map("delivery_events")
+}
+
+/// One mutation queued by the rider app while offline. The unique
+/// (riderId, clientMutationId) pair makes replays safe.
+model DeliverySyncRecord {
+  id               String     @id @default(uuid()) @db.Uuid
+  riderId          String     @db.Uuid
+  deviceId         String     @db.VarChar(128)
+  clientMutationId String     @db.VarChar(64)
+  deliveryId       String     @db.Uuid
+  action           SyncAction
+  payload          Json
+  clientRecordedAt DateTime   @db.Timestamptz(3)
+  status           SyncStatus
+  resultMessage    String?    @db.VarChar(500)
+  receivedAt       DateTime   @default(now()) @db.Timestamptz(3)
+
+  rider    RiderProfile @relation(fields: [riderId], references: [id], onDelete: Restrict)
+  delivery Delivery     @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+
+  @@unique([riderId, clientMutationId])
+  @@index([deliveryId])
+  @@index([status, receivedAt])
+  @@map("delivery_sync_records")
+}
+
+// -----------------------------------------------------------------------------
+// Offers, streaks & rewards
+// -----------------------------------------------------------------------------
+
+model Offer {
+  id                   String    @id @default(uuid()) @db.Uuid
+  code                 String    @unique @db.VarChar(30)
+  title                String    @db.VarChar(120)
+  description          String?   @db.VarChar(500)
+  type                 OfferType
+  /// Percentage (0–100) for PERCENT_DISCOUNT, INR amount otherwise.
+  value                Decimal   @db.Decimal(12, 2)
+  maxDiscountAmount    Decimal?  @db.Decimal(12, 2)
+  minTransactionAmount Decimal?  @db.Decimal(12, 2)
+  validFrom            DateTime  @db.Timestamptz(3)
+  validUntil           DateTime  @db.Timestamptz(3)
+  totalRedemptionLimit Int?
+  perCustomerLimit     Int       @default(1)
+  isActive             Boolean   @default(true)
+  createdById          String    @db.Uuid
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+
+  createdBy   User              @relation("OfferCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  redemptions OfferRedemption[]
+  payments    Payment[]
+
+  @@index([isActive, validFrom, validUntil])
+  @@map("offers")
+}
+
+model OfferRedemption {
+  id                  String   @id @default(uuid()) @db.Uuid
+  offerId             String   @db.Uuid
+  customerId          String   @db.Uuid
+  paymentId           String?  @unique @db.Uuid
+  walletTransactionId String?  @unique @db.Uuid
+  benefitAmount       Decimal  @db.Decimal(12, 2)
+  redeemedAt          DateTime @default(now()) @db.Timestamptz(3)
+
+  offer             Offer              @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  customer          CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  payment           Payment?           @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  walletTransaction WalletTransaction? @relation(fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([offerId, customerId])
+  @@map("offer_redemptions")
+}
+
+/// Consecutive successful-delivery streak (cached projection).
+model CustomerStreak {
+  id                  String    @id @default(uuid()) @db.Uuid
+  customerId          String    @unique @db.Uuid
+  currentStreak       Int       @default(0)
+  longestStreak       Int       @default(0)
+  lastQualifyingDate  DateTime? @db.Date
+  rewardPointsBalance Int       @default(0)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  customer CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@map("customer_streaks")
+}
+
+/// Reward definition, e.g. "7-day streak: 50 points".
+model Reward {
+  id              String     @id @default(uuid()) @db.Uuid
+  code            String     @unique @db.VarChar(40)
+  name            String     @db.VarChar(120)
+  description     String?    @db.VarChar(500)
+  type            RewardType
+  streakThreshold Int?
+  points          Int
+  isActive        Boolean    @default(true)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
+
+  transactions RewardTransaction[]
+
+  @@map("rewards")
+}
+
+/// Append-only reward-points ledger. `points` is signed (+earn / −redeem).
+model RewardTransaction {
+  id                  String                @id @default(uuid()) @db.Uuid
+  customerId          String                @db.Uuid
+  rewardId            String?               @db.Uuid
+  type                RewardTransactionType
+  points              Int
+  /// e.g. `streak:<customerId>:<rewardCode>:<date>` — prevents double awards.
+  idempotencyKey      String                @unique @db.VarChar(128)
+  walletTransactionId String?               @unique @db.Uuid
+  note                String?               @db.VarChar(300)
+  createdAt           DateTime              @default(now()) @db.Timestamptz(3)
+
+  customer          CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  reward            Reward?            @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  walletTransaction WalletTransaction? @relation(fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@map("reward_transactions")
+}
+
+// -----------------------------------------------------------------------------
+// Administration
+// -----------------------------------------------------------------------------
+
+/// Versioned operational settings. The row with the latest `effectiveFrom`
+/// that is <= now() is in force; old rows are retained for audit.
+model DeliveryConfiguration {
+  id                        String   @id @default(uuid()) @db.Uuid
+  timezone                  String   @default("Asia/Kolkata") @db.VarChar(40)
+  /// Minutes after local midnight; 1200 = 20:00. Changes after this apply
+  /// from the day after tomorrow.
+  subscriptionCutoffMinutes Int      @default(1200) @db.SmallInt
+  /// Minutes after local midnight; 420 = 07:00. Delivery records lock here.
+  deliveryLockMinutes       Int      @default(420) @db.SmallInt
+  lowBalanceThreshold       Decimal  @default(100) @db.Decimal(12, 2)
+  effectiveFrom             DateTime @db.Timestamptz(3)
+  updatedById               String   @db.Uuid
+  createdAt                 DateTime @default(now()) @db.Timestamptz(3)
+
+  updatedBy User @relation("DeliveryConfigurationUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([effectiveFrom(sort: Desc)])
+  @@map("delivery_configurations")
+}
+
+/// Manual credit/debit by an admin. Always paired 1:1 with a ledger entry and
+/// requires a reason.
+model WalletAdjustment {
+  id                  String                @id @default(uuid()) @db.Uuid
+  customerId          String                @db.Uuid
+  adminId             String                @db.Uuid
+  walletTransactionId String                @unique @db.Uuid
+  type                WalletTransactionType
+  amount              Decimal               @db.Decimal(12, 2)
+  reason              String                @db.VarChar(500)
+  createdAt           DateTime              @default(now()) @db.Timestamptz(3)
+
+  customer          CustomerProfile   @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  admin             User              @relation("WalletAdjustmentAdmin", fields: [adminId], references: [id], onDelete: Restrict)
+  walletTransaction WalletTransaction @relation(fields: [walletTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([adminId, createdAt(sort: Desc)])
+  @@map("wallet_adjustments")
+}
+
+model Complaint {
+  id                  String            @id @default(uuid()) @db.Uuid
+  customerId          String            @db.Uuid
+  deliveryId          String?           @db.Uuid
+  category            ComplaintCategory
+  description         String            @db.VarChar(2000)
+  status              ComplaintStatus   @default(OPEN)
+  assigneeId          String?           @db.Uuid
+  resolutionNote      String?           @db.VarChar(2000)
+  /// Refund/credit issued as part of the resolution, if any.
+  refundTransactionId String?           @unique @db.Uuid
+  resolvedAt          DateTime?         @db.Timestamptz(3)
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime          @updatedAt @db.Timestamptz(3)
+
+  customer          CustomerProfile    @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  delivery          Delivery?          @relation(fields: [deliveryId], references: [id], onDelete: Restrict)
+  assignee          User?              @relation("ComplaintAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
+  refundTransaction WalletTransaction? @relation(fields: [refundTransactionId], references: [id], onDelete: Restrict)
+
+  @@index([status, createdAt])
+  @@index([customerId, createdAt(sort: Desc)])
+  @@index([deliveryId])
+  @@map("complaints")
+}
+
+/// Generic admin/system audit trail for entities without a dedicated log.
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String   @db.VarChar(80)
+  entityType String   @db.VarChar(60)
+  entityId   String   @db.VarChar(64)
+  before     Json?
+  after      Json?
+  ipAddress  String?  @db.VarChar(45)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
+}
