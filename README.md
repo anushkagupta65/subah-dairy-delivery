@@ -52,7 +52,7 @@ subah-dairy-delivery/
 
 ## Prerequisites
 
-- **Flutter SDK** (Dart ^3.13)
+- **Flutter SDK** (stable; Dart ^3.13)
 - **Node.js** (v20+ recommended) & **npm**
 - **Docker & Docker Compose** (for local PostgreSQL)
 - **Git**
@@ -65,7 +65,7 @@ subah-dairy-delivery/
    cd subah-dairy-delivery
    ```
 
-2. **Start PostgreSQL via Docker Compose**
+2. **Start PostgreSQL** via Docker Compose (or a local install; see [Development Setup](docs/DEVELOPMENT_SETUP.md#2-database))
    ```bash
    docker compose up -d postgres
    ```
@@ -75,7 +75,7 @@ subah-dairy-delivery/
    cd backend
    cp .env.example .env
    npm install
-   npx prisma generate
+   npx prisma migrate dev   # applies migrations + generates the Prisma client
    ```
 
 4. **Configure Admin Web Panel**
@@ -113,8 +113,10 @@ subah-dairy-delivery/
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Database Schema](docs/database_schema.md)
-- [API Documentation](docs/api_documentation.md)
-- [Deployment](docs/deployment.md)
+- [Development Setup](docs/DEVELOPMENT_SETUP.md): prerequisites, environment variables, database and migrations
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database Schema](docs/DATABASE_SCHEMA.md)
+- [Design System](docs/DESIGN_SYSTEM.md)
+- [API Documentation](docs/API_DOCUMENTATION.md)
+- [Deployment](docs/DEPLOYMENT.md)
 - [Development Progress](DEVELOPMENT_PROGRESS.md)

@@ -33,6 +33,25 @@ Not changed (judged sound): monorepo layout, GetX feature-first Flutter structur
 - No feature screens built.
 
 ### Phase 3 — Database Architecture (Completed)
-- `backend/prisma/schema.prisma`: 33 models across identity/auth, customers/riders/addresses, catalogue, subscriptions, add-on orders, wallet & payments, routes, deliveries, offline sync, offers/streaks/rewards and administration. See `docs/DATABASE_SCHEMA.md`.
+- `backend/prisma/schema.prisma`: 36 models across identity/auth, customers/riders/addresses, catalogue, subscriptions, add-on orders, wallet & payments, routes, deliveries, offline sync, offers/streaks/rewards and administration. See `docs/DATABASE_SCHEMA.md`.
 - Migration `20261207190851_init_domain_schema` adds hand-written CHECK constraints (positive quantities/amounts, ledger balance arithmetic, single item source, IST-only config), partial unique indexes (one default address, one open pause) and append-only triggers on the wallet and reward ledgers.
 - Applied to a local PostgreSQL 16 database (Homebrew, not Docker). Smoke-tested: bad ledger maths, duplicate payment credit, ledger UPDATE and duplicate webhook are all rejected by the database.
+
+### Phase 4 — Documentation (Completed)
+- Added `docs/DESIGN_SYSTEM.md` and `docs/DEVELOPMENT_SETUP.md`; rewrote `docs/ARCHITECTURE.md` and `docs/DATABASE_SCHEMA.md`; renamed `api_documentation.md` / `deployment.md` to uppercase; updated `README.md` links and setup steps.
+
+### Phase 5 — Validation
+| Command | Result |
+|---|---|
+| `flutter pub get` / `flutter analyze` | No issues |
+| `flutter test` | 3 tests passed |
+| `web_panel: npm run lint` / `npm run build` | Clean / built |
+| `backend: npm run typecheck` | Passed |
+| `npx prisma validate` / `prisma generate` | Valid / generated (v6.19.3) |
+| `npx prisma migrate dev` + `migrate status` | Applied to local PostgreSQL; schema up to date |
+
+### Open items
+- Docker is not installed on the development machine; the database was provisioned with local PostgreSQL using the same credentials as `docker-compose.yml`.
+- `prisma/seed.ts` is still a placeholder. Seed data (admin user, products, default `DeliveryConfiguration`) is planned for the auth/catalogue phase.
+- `package.json#prisma` seed config is deprecated in Prisma 7; move it to `prisma.config.ts` when upgrading.
+- No brand font is bundled yet (platform font on mobile, Inter → system fallback on web).
