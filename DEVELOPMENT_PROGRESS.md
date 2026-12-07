@@ -9,3 +9,20 @@
   - Initialized React + TypeScript Admin Web Panel with Vite, Tailwind CSS, React Router, TanStack Query, Axios, Recharts, and Lucide React.
   - Initialized Node.js + Express + TypeScript backend with Prisma ORM, PostgreSQL config, Zod validation, CORS, dotenv, error-handling middleware, and `GET /api/health`.
   - Added root `.gitignore`, `.env.example` files, `docker-compose.yml`, `README.md`, and `docs/architecture.md`.
+
+## Task 02: Project Audit, Design System & Database Architecture
+
+### Phase 1 — Audit (Completed)
+Baseline: `flutter analyze` clean, web `npm run build` + `eslint` clean, backend `tsc --noEmit` clean, Prisma schema valid (empty). No build artifacts, IDE files or secrets are tracked by Git.
+
+Findings and fixes:
+| # | Finding | Fix |
+|---|---------|-----|
+| 1 | Flutter native targets still used template identifiers (`com.example.assessment`, binary/window titles "assessment") | Renamed to `com.subah.app` / "Subah" across Android (namespace, applicationId, `MainActivity` package path), iOS, macOS, Linux, Windows and Web |
+| 2 | Vite template leftovers (`App.css`, `react.svg`) unused | Removed |
+| 3 | `prisma db seed` not wired; no validate/deploy scripts | Added `prisma.seed` config and `prisma:validate`, `prisma:deploy` scripts; `engines.node >= 20` |
+| 4 | Business timezone not part of configuration | Added `APP_TIMEZONE=Asia/Kolkata` to `.env.example` and the Zod env schema (locked to `Asia/Kolkata`) |
+| 5 | Postgres container timezone implicit | Pinned container `TZ`/`PGTZ` to UTC; instants are stored as `timestamptz` (UTC), business dates as `DATE` computed in IST |
+| 6 | Docs named in lowercase vs. requested convention | Renamed to `ARCHITECTURE.md`, `DATABASE_SCHEMA.md`, etc. (docs phase) |
+
+Not changed (judged sound): monorepo layout, GetX feature-first Flutter structure, Express app/env/error-handler setup, Tailwind v4 via `@tailwindcss/vite`.

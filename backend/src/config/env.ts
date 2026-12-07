@@ -11,6 +11,7 @@ const envSchema = z.object({
     .string()
     .min(1, 'DATABASE_URL is required')
     .default('postgresql://subah:subah_dev_password@localhost:5432/subah_db?schema=public'),
+  APP_TIMEZONE: z.literal('Asia/Kolkata').default('Asia/Kolkata'),
 });
 
 const parsed = envSchema.safeParse(process.env);

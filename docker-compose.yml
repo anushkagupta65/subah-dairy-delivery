@@ -7,6 +7,8 @@ services:
       POSTGRES_USER: subah
       POSTGRES_PASSWORD: subah_dev_password
       POSTGRES_DB: subah_db
+      TZ: UTC
+      PGTZ: UTC
     ports:
       - "5432:5432"
     volumes:
