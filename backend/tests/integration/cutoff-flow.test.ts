@@ -59,4 +59,16 @@ describe('critical flow: consumer skip → rider route → admin demand', () => 
     const d = await prisma.delivery.findFirstOrThrow({ where: { deliveryDate: toDbDate(TOMORROW) }, include: { items: true } });
     expect(d.items[0].quantity).toBe(2);
   });
+
+  it('admin moves the cutoff later after tomorrow was frozen: tomorrow stays locked, no silent no-op skip', async () => {
+    const w = await world({ today: TODAY });
+    await getRoute(w.rider.id, TOMORROW, at('20:30')); // a read after 20:00 freezes tomorrow's manifest
+    await prisma.deliveryConfiguration.updateMany({ data: { subscriptionCutoffMinutes: 23 * 60 + 30 } });
+
+    await expect(skipDay(w.customer.profile.id, w.customer.user.id, {}, at('22:30'))).rejects.toMatchObject({
+      code: 'CUTOFF_PASSED',
+      details: expect.objectContaining({ effectiveDate: '2026-12-10' }),
+    });
+    expect((await getRoute(w.rider.id, TOMORROW, at('22:30'))).stops).toHaveLength(1); // still delivered, as the customer was told
+  });
 });

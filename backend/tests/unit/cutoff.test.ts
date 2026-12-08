@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { earliestEditableDate, isOrderLocked, orderCutoffInstant } from '../../src/utils/time';
+import { earliestEditableDate, istInstant, isOrderLocked, orderCutoffInstant } from '../../src/utils/time';
 import { cutoffStatus } from '../../src/modules/subscriptions/cutoff';
 
 const CUTOFF = 20 * 60; // 20:00 IST
@@ -51,5 +51,15 @@ describe('8 PM IST order cutoff', () => {
   it('handles month and year rollover', () => {
     expect(earliestEditableDate(ist('2026-12-31T20:00:00'), CUTOFF)).toBe('2027-01-02');
     expect(earliestEditableDate(ist('2026-12-31T19:00:00'), CUTOFF)).toBe('2027-01-01');
+  });
+
+  it('a manifest already frozen stays locked even if the cutoff is later moved (packing has started)', () => {
+    const now = istInstant('2026-12-08', 22 * 60 + 30); // 22:30 IST
+    expect(cutoffStatus(now, 23 * 60 + 30).earliestEditableDate).toBe('2026-12-09'); // clock alone: tomorrow open
+    const s = cutoffStatus(now, 23 * 60 + 30, '2026-12-09'); // but tomorrow is already frozen
+    expect(s.tomorrowLocked).toBe(true);
+    expect(s.earliestEditableDate).toBe('2026-12-10');
+    expect(s.message).toContain('packing has started');
+    expect(cutoffStatus(now, 23 * 60 + 30, '2026-12-08').earliestEditableDate).toBe('2026-12-09'); // older frozen dates don't matter
   });
 });

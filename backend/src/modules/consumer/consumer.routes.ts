@@ -5,7 +5,7 @@ import { prisma } from '../../database/prisma';
 import { asyncHandler, badRequest, ok } from '../../utils/http';
 import { addDays, fromDbDate, istDate, toDbDate } from '../../utils/time';
 import * as subs from '../subscriptions/subscription.service';
-import { cutoffStatus } from '../subscriptions/cutoff';
+import { liveCutoffStatus } from '../subscriptions/subscription.service';
 import { getConfig } from '../settings/settings.service';
 import { listTransactions, walletSummary } from '../wallet/wallet.service';
 import { offersForCustomer } from '../offers/offers.service';
@@ -21,8 +21,7 @@ export const INSTRUCTION_PRESETS = ['Ring the bell', 'Leave at the door', 'Hang 
 consumerRouter.get(
   '/cutoff',
   asyncHandler(async (_req, res) => {
-    const config = await getConfig();
-    ok(res, cutoffStatus(new Date(), config.cutoffMinutes));
+    ok(res, await liveCutoffStatus());
   }),
 );
 
@@ -56,7 +55,7 @@ consumerRouter.get(
     ok(res, {
       greeting: `${greeting}${user.fullName ? `, ${user.fullName.split(' ')[0]}` : ''}`,
       user,
-      cutoff: cutoffStatus(now, config.cutoffMinutes),
+      cutoff: await liveCutoffStatus(now),
       activeSubscriptions: subscriptions.filter((s) => s.status !== 'ENDED'),
       tomorrow: {
         date: tomorrow,

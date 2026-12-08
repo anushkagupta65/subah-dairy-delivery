@@ -8,11 +8,17 @@ import { isDueByFrequency, PlanSubscription, subscriptionStateOn } from '../deli
 import { getConfig } from '../settings/settings.service';
 import { cutoffStatus } from './cutoff';
 
+/** Cutoff status that also honours manifests already frozen (packing started). */
+export async function liveCutoffStatus(now = new Date()) {
+  const config = await getConfig(prisma, now);
+  const frozen = await prisma.deliveryManifest.findFirst({ orderBy: { deliveryDate: 'desc' }, select: { deliveryDate: true } });
+  return cutoffStatus(now, config.cutoffMinutes, frozen ? fromDbDate(frozen.deliveryDate) : null);
+}
+
 /** Freeze any manifest whose cutoff has passed BEFORE applying a change. */
 async function prepare(now: Date) {
   await syncLiveManifests(now);
-  const config = await getConfig(prisma, now);
-  return cutoffStatus(now, config.cutoffMinutes);
+  return liveCutoffStatus(now);
 }
 
 async function afterChange(now: Date) {
@@ -342,8 +348,7 @@ export async function getSubscription(customerId: string, id: string, now = new 
   if (!s) throw notFound('Subscription');
   const plan = toPlan(s as never);
   const today = istDate(now);
-  const config = await getConfig(prisma, now);
-  const status = cutoffStatus(now, config.cutoffMinutes);
+  const status = await liveCutoffStatus(now);
   const upcoming = [];
   for (let i = 1; i <= 14; i++) {
     const d = addDays(today, i);

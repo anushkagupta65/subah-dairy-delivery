@@ -11,11 +11,17 @@ export interface CutoffStatus {
   message: string;
 }
 
-/** Pure: what a customer change made at `now` can still affect. */
-export function cutoffStatus(now: Date, cutoffMinutes: number): CutoffStatus {
+/**
+ * Pure: what a customer change made at `now` can still affect.
+ * `frozenThrough` is the latest delivery date whose manifest is already frozen
+ * (packing has started). A frozen date is never editable, even if an admin has
+ * since moved the cutoff later.
+ */
+export function cutoffStatus(now: Date, cutoffMinutes: number, frozenThrough?: BusinessDate | null): CutoffStatus {
   const today = istDate(now);
   const tomorrow = addDays(today, 1);
-  const earliest = earliestEditableDate(now, cutoffMinutes);
+  const byClock = earliestEditableDate(now, cutoffMinutes);
+  const earliest = frozenThrough && frozenThrough >= byClock ? addDays(frozenThrough, 1) : byClock;
   const locked = earliest > tomorrow;
   return {
     serverTime: now.toISOString(),
@@ -26,7 +32,7 @@ export function cutoffStatus(now: Date, cutoffMinutes: number): CutoffStatus {
     tomorrowLocked: locked,
     earliestEditableDate: earliest,
     message: locked
-      ? `Tomorrow's order (${prettyDate(tomorrow)}) was locked at ${formatMinutes(cutoffMinutes)} IST. Changes now apply from ${prettyDate(earliest)}.`
+      ? `Tomorrow's order (${prettyDate(tomorrow)}) is locked${earliest === byClock ? ` (cutoff ${formatMinutes(cutoffMinutes)} IST)` : ' (packing has started)'}. Changes now apply from ${prettyDate(earliest)}.`
       : `You can change tomorrow's order (${prettyDate(tomorrow)}) until ${formatMinutes(cutoffMinutes)} IST tonight.`,
   };
 }
