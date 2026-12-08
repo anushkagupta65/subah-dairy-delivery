@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../../src/database/prisma';
 import { istInstant, toDbDate } from '../../src/utils/time';
-import { skipDay, updateQuantity } from '../../src/modules/subscriptions/subscription.service';
+import { calendar, pause, skipDay, updateQuantity } from '../../src/modules/subscriptions/subscription.service';
 import { demandSheet } from '../../src/modules/admin/admin.service';
 import { getRoute } from '../../src/modules/rider/rider.service';
 import { makeCustomer, resetDb, world } from '../fixtures';
@@ -70,5 +70,17 @@ describe('critical flow: consumer skip → rider route → admin demand', () => 
       details: expect.objectContaining({ effectiveDate: '2026-12-10' }),
     });
     expect((await getRoute(w.rider.id, TOMORROW, at('22:30'))).stops).toHaveLength(1); // still delivered, as the customer was told
+  });
+
+  it('calendar labels a paused tomorrow PAUSED and an explicitly skipped one SKIPPED', async () => {
+    const w = await world({ today: TODAY });
+    const sub = await prisma.subscription.findFirstOrThrow({ where: { customerId: w.customer.profile.id } });
+    await pause(w.customer.profile.id, w.customer.user.id, sub.id, { startDate: TOMORROW, endDate: '2026-12-11' }, at('18:00'));
+    const days = await calendar(w.customer.profile.id, TOMORROW, '2026-12-11', at('18:00'));
+    expect(days.map((d) => d.status)).toEqual(['PAUSED', 'PAUSED', 'PAUSED']);
+
+    const w2 = await world({ today: TODAY });
+    await skipDay(w2.customer.profile.id, w2.customer.user.id, {}, at('18:00'));
+    expect((await calendar(w2.customer.profile.id, TOMORROW, TOMORROW, at('18:00')))[0].status).toBe('SKIPPED');
   });
 });

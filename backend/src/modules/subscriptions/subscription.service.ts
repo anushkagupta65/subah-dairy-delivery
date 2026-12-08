@@ -380,6 +380,20 @@ export async function calendar(customerId: string, from: BusinessDate, to: Busin
     const status = d.status === 'FAILED' ? 'NOT_DELIVERED' : d.status;
     byDate.set(date, { date, status, failureReason: d.failureReason, amount: Number(d.totalAmount), items: d.items.map((i) => ({ productName: i.productName, quantity: i.quantity, unitLabel: i.unitLabel })) });
   }
+  // A materialized SKIPPED row covers both explicit skips and vacation pauses; label
+  // pause-only days as PAUSED, matching the projection used for later dates.
+  const skippedDates = [...byDate.values()].filter((e) => e.status === 'SKIPPED').map((e) => e.date);
+  if (skippedDates.length) {
+    const [pauses, skips] = await Promise.all([
+      prisma.subscriptionPause.findMany({ where: { cancelledAt: null, subscription: { customerId } }, select: { startDate: true, endDate: true } }),
+      prisma.subscriptionSkip.findMany({ where: { subscription: { customerId }, skipDate: { in: skippedDates.map(toDbDate) } }, select: { skipDate: true } }),
+    ]);
+    const explicitlySkipped = new Set(skips.map((k) => fromDbDate(k.skipDate)));
+    for (const date of skippedDates) {
+      const paused = pauses.some((p) => fromDbDate(p.startDate) <= date && (!p.endDate || fromDbDate(p.endDate) >= date));
+      if (paused && !explicitlySkipped.has(date)) byDate.get(date)!.status = 'PAUSED';
+    }
+  }
   if (to > tomorrow) {
     const projFrom = from > tomorrow ? from : addDays(tomorrow, 1);
     const { subs, addons } = await loadPlanInputs(prisma, projFrom, to, customerId);
