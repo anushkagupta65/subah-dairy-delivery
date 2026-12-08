@@ -55,3 +55,42 @@ Not changed (judged sound): monorepo layout, GetX feature-first Flutter structur
 - `prisma/seed.ts` is still a placeholder. Seed data (admin user, products, default `DeliveryConfiguration`) is planned for the auth/catalogue phase.
 - `package.json#prisma` seed config is deprecated in Prisma 7; move it to `prisma.config.ts` when upgrading.
 - No brand font is bundled yet (platform font on mobile, Inter → system fallback on web).
+
+## Task 03: Assessment implementation (backend, admin panel, mobile)
+
+Commits: `ee39edc` (backend), `263ca34` (web panel), `a1afaa5` (mobile + seed fixes), followed by the docs/deployment commit.
+
+### Backend
+- **Auth:** mock-OTP auth (`123456`), JWT access tokens plus hashed rotating refresh sessions, logout, and role guards.
+- **Subscriptions:** daily / alternate days / chosen weekdays, change quantity, skip and unskip, skip a whole day, vacation pause, cancel, one-time add-ons.
+- **8 PM cutoff:** configurable. Returns a 409 `CUTOFF_PASSED` with an effective date that the client must confirm.
+- **Delivery manifest:** materialised and frozen at cutoff. The rider route, the demand sheet and the consumer calendar all read from it.
+- **Wallet:** append-only ledger with row locks and idempotency keys. Deliveries are charged only when Delivered.
+- **7 AM lockout:** enforced on the server. Open stops become `MISSED_DELIVERY_WINDOW` and are not charged. Runs from a scheduler and is also applied lazily on reads.
+- **Offline rider sync:** signed shift token, server-anchored time estimate, grace window, replay protection. A verified late sync can overturn a missed-window failure.
+- **Razorpay:** order created by the server, HMAC verification, webhook, exactly-once credit.
+- **Offers:** `RECHARGE_BONUS`, `WALLET_CASHBACK` and `INTRO_PRICE` (new customers only).
+- **Streaks and milestones:** 7, 30 and 90 days, awarded once each.
+- **Admin APIs** for all panel pages.
+- **Seed:** 6 products, 20 customers, 2 riders and routes, 8 days of history through the real ledger, and a fresh consumer.
+
+### Admin panel
+Login, Dashboard, Tomorrow's demand (locked state), Delivery status (with proof), Products, Customers (detail and wallet adjustment with a reason), Riders & routes (stops, dated assignments), Offers with statistics, and Settings.
+
+### Mobile
+- **Consumer:** onboarding, OTP, home, catalogue, subscribe, subscription detail, add-on, wallet, recharge, statement, calendar, offers and rewards, profile. Every cutoff-sensitive action shows a confirmation.
+- **Rider:** dark high-contrast UI, route and load summary, lockout countdown, stop detail, GPS/photo proof, SQLite offline queue with automatic sync, sync status screen.
+
+### Validation (run on 2026-12-08)
+| Command | Result |
+|---|---|
+| `backend: npm test` | 60/60 passed (9 files) |
+| `backend: npm run typecheck` / `npm run build` | Clean |
+| `web_panel: npm run lint` / `npm run build` | Clean |
+| `mobile_app: flutter analyze` / `flutter test` | No issues / 8 passed |
+| Manual, on an Android emulator against the local API | Consumer skips tomorrow → rider route 10→9 stops with load recalculated → admin demand reduced. Post-cutoff confirmation, online and offline Delivered, and the lockout were all verified. |
+
+### Deployment and blocked items
+- `backend/Dockerfile`, `render.yaml`, `.github/workflows/ci.yml` and `docs/DEPLOYMENT.md` were added. **Nothing has been deployed.** There's no hosting-account access, and the Docker image wasn't built locally because the daemon wasn't running. CI hasn't run yet because the changes haven't been pushed.
+- Razorpay end-to-end is blocked on test-mode keys. The payment logic is covered by integration tests that use a test secret.
+- The APK download link and the screen recording depend on the hosted backend.
