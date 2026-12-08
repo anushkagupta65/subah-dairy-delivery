@@ -131,12 +131,13 @@ class _RechargeViewState extends State<RechargeView> {
   }
 
   Future<void> _onError(PaymentFailureResponse r) async {
+    final cancelled = r.code == Razorpay.PAYMENT_CANCELLED;
     if (_orderId != null) {
       try {
-        await consumerRepo.paymentFailed(_orderId!, r.message ?? 'Payment failed or cancelled');
+        await consumerRepo.paymentFailed(_orderId!, r.message ?? (cancelled ? 'Cancelled by customer' : 'Payment failed'), cancelled: cancelled);
       } catch (_) {}
     }
-    showError(ApiException(r.code == Razorpay.PAYMENT_CANCELLED ? 'Payment cancelled. No money was added.' : 'Payment failed: ${r.message ?? 'unknown error'}'));
+    showError(ApiException(cancelled ? 'Payment cancelled. No money was added.' : 'Payment failed: ${r.message ?? 'unknown error'}'));
     if (mounted) setState(() => busy = false);
   }
 

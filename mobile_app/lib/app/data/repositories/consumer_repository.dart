@@ -46,7 +46,8 @@ class ConsumerRepository {
   Future<Json> createOrder(int amount, String? offerCode) => _api.post<Json>('/payments/orders', {'amount': amount, 'offerCode': ?offerCode});
   Future<Json> verifyPayment(String orderId, String paymentId, String signature) =>
       _api.post<Json>('/payments/verify', {'razorpay_order_id': orderId, 'razorpay_payment_id': paymentId, 'razorpay_signature': signature});
-  Future<void> paymentFailed(String orderId, String reason) => _api.post<dynamic>('/payments/failed', {'orderId': orderId, 'reason': reason});
+  Future<void> paymentFailed(String orderId, String reason, {bool cancelled = false}) =>
+      _api.post<dynamic>('/payments/failed', {'orderId': orderId, 'reason': reason, 'cancelled': cancelled});
 
   static String newKey() => const Uuid().v4();
 }

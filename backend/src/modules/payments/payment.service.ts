@@ -121,17 +121,22 @@ export async function verifyCheckout(customerId: string, input: { razorpay_order
   return { ...result, balance: Number(wallet.balance) };
 }
 
-/** Customer-reported failure/cancel from checkout (no money moved). */
-export async function markFailed(customerId: string, orderId: string, reason: string) {
+/**
+ * Customer-reported failure or cancellation from checkout (no money moved).
+ * A cancellation (customer closed the sheet) is recorded as CANCELLED and does
+ * not affect the streak; a genuine payment failure is FAILED and breaks that day.
+ * A later signed capture (verify/webhook) still credits the wallet exactly once.
+ */
+export async function markFailed(customerId: string, orderId: string, reason: string, cancelled = false) {
   const payment = await prisma.payment.findUnique({ where: { provider_providerOrderId: { provider: 'RAZORPAY', providerOrderId: orderId } } });
   if (!payment || payment.customerId !== customerId) throw notFound('Payment');
   if (payment.status === 'CREATED' || payment.status === 'PENDING') {
     await prisma.$transaction(async (tx) => {
-      await tx.payment.update({ where: { id: payment.id }, data: { status: 'FAILED', failureReason: reason.slice(0, 300) } });
-      await recomputeStreak(tx, customerId);
+      await tx.payment.update({ where: { id: payment.id }, data: { status: cancelled ? 'CANCELLED' : 'FAILED', failureReason: reason.slice(0, 300) } });
+      if (!cancelled) await recomputeStreak(tx, customerId);
     });
   }
-  return { status: 'FAILED' };
+  return { status: cancelled ? 'CANCELLED' : 'FAILED' };
 }
 
 export async function handleWebhook(rawBody: string, signatureValid: boolean) {

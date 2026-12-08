@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../../src/database/prisma';
-import { handleWebhook, settlePayment, verifyCheckout } from '../../src/modules/payments/payment.service';
+import { handleWebhook, markFailed, settlePayment, verifyCheckout } from '../../src/modules/payments/payment.service';
 import { verifyCheckoutSignature } from '../../src/modules/payments/razorpay';
 import { balanceOf, resetDb, world } from '../fixtures';
 
@@ -58,6 +58,34 @@ describe('Razorpay verification & wallet credit', () => {
     expect(await balanceOf(w.customer.profile.id)).toBe(2100);
     expect(await prisma.walletTransaction.count({ where: { category: 'TOP_UP' } })).toBe(1);
     expect(await prisma.walletTransaction.count({ where: { category: 'OFFER_CASHBACK' } })).toBe(1);
+  });
+
+  it('a cancelled checkout credits nothing and is recorded as CANCELLED (no streak impact)', async () => {
+    const { w, payment } = await pendingPayment(2000);
+    expect(await markFailed(w.customer.profile.id, payment.providerOrderId, 'Cancelled by customer', true)).toEqual({ status: 'CANCELLED' });
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe('CANCELLED');
+    expect(await balanceOf(w.customer.profile.id)).toBe(0);
+  });
+
+  it('a failed payment credits nothing; a payment.failed webhook never overrides a success', async () => {
+    const { w, payment } = await pendingPayment(2000);
+    expect(await markFailed(w.customer.profile.id, payment.providerOrderId, 'Card declined')).toEqual({ status: 'FAILED' });
+    expect(await balanceOf(w.customer.profile.id)).toBe(0);
+
+    // The customer retries the same order and it is captured: credited exactly once.
+    const body = { razorpay_order_id: payment.providerOrderId, razorpay_payment_id: 'pay_R', razorpay_signature: sign(`${payment.providerOrderId}|pay_R`) };
+    await verifyCheckout(w.customer.profile.id, body);
+    const failed = JSON.stringify({ event: 'payment.failed', payload: { payment: { entity: { id: 'pay_old', order_id: payment.providerOrderId, error_description: 'declined' } } } });
+    await handleWebhook(failed, true);
+    expect((await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } })).status).toBe('SUCCEEDED');
+    expect(await balanceOf(w.customer.profile.id)).toBe(2100);
+  });
+
+  it("another customer cannot verify or cancel someone else's order", async () => {
+    const { payment } = await pendingPayment(2000);
+    const other = await prisma.customerProfile.create({ data: { user: { create: { phone: '+919811111111', role: 'CONSUMER' } } } });
+    await expect(markFailed(other.id, payment.providerOrderId, 'x')).rejects.toMatchObject({ statusCode: 404 });
+    await expect(verifyCheckout(other.id, { razorpay_order_id: payment.providerOrderId, razorpay_payment_id: 'pay_Z', razorpay_signature: sign(`${payment.providerOrderId}|pay_Z`) })).rejects.toMatchObject({ statusCode: 404 });
   });
 
   it('per-customer limit: a second ₹2,000 recharge does not get the bonus again', async () => {

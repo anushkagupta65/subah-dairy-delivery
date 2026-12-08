@@ -26,7 +26,11 @@ const envSchema = z.object({
   OFFLINE_SYNC_GRACE_MINUTES: z.coerce.number().int().min(0).max(24 * 60).default(180),
 
   // Razorpay (test mode). Empty = payments disabled, reported honestly by the API.
-  RAZORPAY_KEY_ID: z.string().default(''),
+  // Test mode only: a live key (rzp_live_…) is refused at startup.
+  RAZORPAY_KEY_ID: z
+    .string()
+    .default('')
+    .refine((v) => v === '' || v.startsWith('rzp_test_'), 'RAZORPAY_KEY_ID must be a Razorpay TEST key (rzp_test_…); live keys are not allowed'),
   RAZORPAY_KEY_SECRET: z.string().default(''),
   RAZORPAY_WEBHOOK_SECRET: z.string().default(''),
 

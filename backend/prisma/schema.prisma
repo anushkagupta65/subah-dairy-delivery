@@ -112,6 +112,8 @@ enum PaymentStatus {
   PENDING
   SUCCEEDED
   FAILED
+  /// Customer closed/cancelled checkout. No money moved; does not affect streaks.
+  CANCELLED
   REFUNDED
 }
 

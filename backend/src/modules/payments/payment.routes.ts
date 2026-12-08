@@ -53,7 +53,7 @@ paymentRouter.post(
 paymentRouter.post(
   '/failed',
   asyncHandler(async (req, res) => {
-    const body = z.object({ orderId: z.string().min(5), reason: z.string().max(300).default('Payment failed or cancelled') }).parse(req.body);
-    ok(res, await payments.markFailed(customerId(req), body.orderId, body.reason));
+    const body = z.object({ orderId: z.string().min(5), reason: z.string().max(300).default('Payment failed or cancelled'), cancelled: z.boolean().default(false) }).parse(req.body);
+    ok(res, await payments.markFailed(customerId(req), body.orderId, body.reason, body.cancelled));
   }),
 );
