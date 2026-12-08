@@ -109,8 +109,8 @@ consumerRouter.get('/subscriptions/:id', asyncHandler(async (req, res) => ok(res
 consumerRouter.patch(
   '/subscriptions/:id',
   asyncHandler(async (req, res) => {
-    const body = z.object({ quantity: z.number().int().min(1).max(10) }).parse(req.body);
-    ok(res, await subs.updateQuantity(customerId(req), req.auth!.userId, req.params.id, body.quantity));
+    const body = z.object({ quantity: z.number().int().min(1).max(10), confirmEffectiveDate: date.optional() }).parse(req.body);
+    ok(res, await subs.updateQuantity(customerId(req), req.auth!.userId, req.params.id, body.quantity, new Date(), body.confirmEffectiveDate));
   }),
 );
 

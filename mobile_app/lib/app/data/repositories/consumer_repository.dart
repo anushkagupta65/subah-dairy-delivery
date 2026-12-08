@@ -17,7 +17,8 @@ class ConsumerRepository {
   Future<List<dynamic>> subscriptions() => _api.get<List<dynamic>>('/consumer/subscriptions');
   Future<Json> subscription(String id) => _api.get<Json>('/consumer/subscriptions/$id');
   Future<Json> createSubscription(Json body) => _api.post<Json>('/consumer/subscriptions', body);
-  Future<Json> updateQuantity(String id, int q) => _api.patch<Json>('/consumer/subscriptions/$id', {'quantity': q});
+  Future<Json> updateQuantity(String id, int q, {String? confirm}) =>
+      _api.patch<Json>('/consumer/subscriptions/$id', {'quantity': q, 'confirmEffectiveDate': ?confirm});
   Future<Json> skip(String id, {String? date, String? confirm}) =>
       _api.post<Json>('/consumer/subscriptions/$id/skip', {'date': ?date, 'confirmEffectiveDate': ?confirm});
   Future<Json> unskip(String id, String date) => _api.delete<Json>('/consumer/subscriptions/$id/skip/$date');

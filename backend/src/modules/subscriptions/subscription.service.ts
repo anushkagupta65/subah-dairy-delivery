@@ -120,10 +120,25 @@ export async function createSubscription(customerId: string, actorId: string, in
   return { subscription: await getSubscription(customerId, sub.id, now), effectiveDate: input.startDate, message: `Subscription starts ${prettyDate(input.startDate)}.` };
 }
 
-export async function updateQuantity(customerId: string, actorId: string, id: string, quantity: number, now = new Date()) {
+/**
+ * Change the quantity from the next editable delivery. After the cutoff the
+ * customer may expect tomorrow to change, so the server answers 409
+ * CUTOFF_PASSED with the real effective date and applies the change only when
+ * the client confirms that date (same contract as skip, pause and add-on).
+ */
+export async function updateQuantity(customerId: string, actorId: string, id: string, quantity: number, now = new Date(), confirmEffectiveDate?: BusinessDate) {
   const status = await prepare(now);
   const sub = await ownedSubscription(customerId, id);
   if (sub.quantity === quantity) throw badRequest('Quantity is unchanged', 'NO_CHANGE');
+  const willApplyFrom = nextDeliveryOn(toPlan({ ...sub, quantity }), status.earliestEditableDate) ?? status.earliestEditableDate;
+  if (status.tomorrowLocked && confirmEffectiveDate !== willApplyFrom) {
+    throw conflict(
+      `It's past the ${status.cutoffLabel} IST cutoff, so tomorrow's (${prettyDate(status.tomorrow)}) delivery is already packed with the current quantity. ` +
+        `The new quantity of ${quantity} can start from ${prettyDate(willApplyFrom)}.`,
+      'CUTOFF_PASSED',
+      { requestedDate: status.tomorrow, effectiveDate: willApplyFrom },
+    );
+  }
   await prisma.$transaction(async (tx) => {
     await tx.subscription.update({ where: { id }, data: { quantity, version: { increment: 1 } } });
     await log(tx, id, actorId, 'QUANTITY_CHANGED', status.earliestEditableDate, { quantity: sub.quantity }, { quantity });

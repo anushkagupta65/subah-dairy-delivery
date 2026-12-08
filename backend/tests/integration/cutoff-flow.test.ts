@@ -51,9 +51,16 @@ describe('critical flow: consumer skip → rider route → admin demand', () => 
     expect(demand.products[0].totalQuantity).toBe(2);
   });
 
-  it('a quantity change after cutoff leaves tomorrow frozen and applies from the day after', async () => {
+  it('a quantity change after cutoff needs confirmation, leaves tomorrow frozen and applies from the day after', async () => {
     const w = await world({ today: TODAY });
-    const r = await updateQuantity(w.customer.profile.id, w.customer.user.id, w.customer.subscription.id, 5, at('20:00'));
+    const sid = w.customer.subscription.id;
+    await expect(updateQuantity(w.customer.profile.id, w.customer.user.id, sid, 5, at('20:00'))).rejects.toMatchObject({
+      code: 'CUTOFF_PASSED',
+      details: expect.objectContaining({ effectiveDate: '2026-12-10' }),
+    });
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sid } })).quantity).toBe(2); // nothing changed yet
+    await expect(updateQuantity(w.customer.profile.id, w.customer.user.id, sid, 5, at('20:00'), TOMORROW)).rejects.toMatchObject({ code: 'CUTOFF_PASSED' });
+    const r = await updateQuantity(w.customer.profile.id, w.customer.user.id, sid, 5, at('20:00'), '2026-12-10');
     expect(r.effectiveDate).toBe('2026-12-10');
     expect(r.message).toMatch(/locked/);
     const d = await prisma.delivery.findFirstOrThrow({ where: { deliveryDate: toDbDate(TOMORROW) }, include: { items: true } });

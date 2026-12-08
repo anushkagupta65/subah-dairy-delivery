@@ -107,7 +107,9 @@ class _SubscriptionDetailViewState extends State<SubscriptionDetailView> {
                       expand: false,
                       compact: true,
                       isLoading: busy,
-                      onPressed: qty == d['quantity'] ? null : () => _do(() => _catching(() => consumerRepo.updateQuantity(id, qty!))),
+                      onPressed: qty == d['quantity']
+                          ? null
+                          : () => _do(() => runWithCutoffConfirmation(action: (c) => consumerRepo.updateQuantity(id, qty!, confirm: c), confirmLabel: 'Change from')),
                     ),
                   ]),
                   const SizedBox(height: AppSpacing.xl),
