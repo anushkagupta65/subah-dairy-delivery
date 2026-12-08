@@ -16,7 +16,7 @@
     "prisma:deploy": "prisma migrate deploy",
     "test": "vitest run",
     "test:watch": "vitest",
-    "seed:demo": "SEED_LOCKOUT=23:30 tsx prisma/seed.ts"
+    "seed:demo": "SEED_CUTOFF=23:30 SEED_LOCKOUT=23:30 tsx prisma/seed.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.6.0",

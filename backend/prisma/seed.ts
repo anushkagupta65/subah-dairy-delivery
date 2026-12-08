@@ -4,6 +4,7 @@
  *
  *   npm run prisma:seed
  *   SEED_LOCKOUT=23:30 npm run prisma:seed   # widen the rider window for demos outside 05:00–07:00
+ *   SEED_CUTOFF=23:30  npm run prisma:seed   # keep tomorrow editable for an evening demo (max 23:30)
  */
 import { PrismaClient, SubscriptionFrequency, Weekday } from '@prisma/client';
 import { addDays, istDate, istInstant, parseHHMM, toDbDate } from '../src/utils/time';
@@ -50,7 +51,7 @@ async function main() {
   const admin = await prisma.user.create({ data: { phone: '+919000000001', fullName: 'Subah Admin', email: 'admin@subah.test', passwordHash: hashPassword(process.env.SEED_ADMIN_PASSWORD || 'SubahDemo@2026'), role: 'ADMIN' } });
   await prisma.deliveryConfiguration.create({
     data: {
-      subscriptionCutoffMinutes: 20 * 60,
+      subscriptionCutoffMinutes: process.env.SEED_CUTOFF ? parseHHMM(process.env.SEED_CUTOFF) : 20 * 60,
       deliveryLockMinutes: process.env.SEED_LOCKOUT ? parseHHMM(process.env.SEED_LOCKOUT) : 7 * 60,
       lowBalanceThreshold: 100,
       effectiveFrom: new Date(now.getTime() - 60 * 86_400_000),
