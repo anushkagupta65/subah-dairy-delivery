@@ -165,7 +165,14 @@ export async function syncOffline(riderId: string, userId: string, deviceId: str
   if (!claims || claims.rid !== riderId) throw badRequest('Invalid or expired shift authorization', 'INVALID_SHIFT_TOKEN');
   const shiftRow = await prisma.riderShift.findUnique({ where: { id: claims.sid } });
   if (!shiftRow) throw badRequest('Unknown shift', 'INVALID_SHIFT_TOKEN');
-  const shift = toShiftRecord(shiftRow);
+  const issued = toShiftRecord(shiftRow);
+  // Judge actions against the earlier of the window promised at shift start and the
+  // lockout configured now: if an admin moves the lockout earlier mid-shift, the
+  // offline path must agree with the online path and applyLockout (which use the
+  // current setting). A later lockout needs a new shift to take effect.
+  const config = await getConfig(prisma, now);
+  const currentLockout = riderLockoutInstant(issued.deliveryDate, config.lockoutMinutes);
+  const shift: ShiftRecord = { ...issued, windowEndsAt: new Date(Math.min(issued.windowEndsAt.getTime(), currentLockout.getTime())) };
 
   // Make sure the automatic lockout ran, so late-but-verified actions are judged against final state.
   await applyLockout(shift.deliveryDate, now);

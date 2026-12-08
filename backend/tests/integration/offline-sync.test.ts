@@ -55,6 +55,15 @@ describe('offline sync with server-issued shift evidence', () => {
     expect(await balanceOf(w.customer.profile.id)).toBe(1000);
   });
 
+  it('an admin moving the lockout earlier mid-shift also closes the offline window (no late charge)', async () => {
+    const { w, d, shift, phone, action } = await setup(); // shift issued at 05:00 with the 07:00 window
+    await prisma.deliveryConfiguration.updateMany({ data: { deliveryLockMinutes: 6 * 60 + 30 } }); // admin: lockout 06:30
+    const res = await syncOffline(w.rider.id, w.riderUser.id, 'device-1', shift.token, [action('offline-0645', phone('06:45'))], at('07:10'));
+    expect(res.results[0]).toMatchObject({ status: 'REJECTED', code: 'AFTER_WINDOW' });
+    expect((await prisma.delivery.findUniqueOrThrow({ where: { id: d.id } })).failureReason).toBe('MISSED_DELIVERY_WINDOW');
+    expect(await balanceOf(w.customer.profile.id)).toBe(1000);
+  });
+
   it('a new mutation id for an already-delivered stop is a duplicate outcome, not a second charge', async () => {
     const { w, shift, phone, action } = await setup();
     await syncOffline(w.rider.id, w.riderUser.id, 'device-1', shift.token, [action('first-aaaa', phone('06:10'))], at('06:20'));
