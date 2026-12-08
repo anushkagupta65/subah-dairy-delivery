@@ -137,6 +137,9 @@ enum DeliveryFailureReason {
   INSUFFICIENT_BALANCE
   PRODUCT_UNAVAILABLE
   REFUSED
+  GATE_LOCKED
+  /// Applied automatically at the rider lockout (default 07:00 IST).
+  MISSED_DELIVERY_WINDOW
   OTHER
 }
 
@@ -151,6 +154,7 @@ enum DeliveryProofType {
   PHOTO
   SIGNATURE
   OTP
+  GPS
 }
 
 enum SyncAction {
@@ -171,6 +175,16 @@ enum OfferType {
   PERCENT_DISCOUNT
   FLAT_DISCOUNT
   WALLET_CASHBACK
+  /// Flat bonus credited on a qualifying wallet recharge.
+  RECHARGE_BONUS
+  /// Introductory per-unit price for the first N delivered days.
+  INTRO_PRICE
+}
+
+enum OfferEligibility {
+  ALL_CUSTOMERS
+  /// Customers with no previously delivered order.
+  NEW_CUSTOMERS
 }
 
 enum RewardType {
@@ -341,11 +355,13 @@ model RiderProfile {
   createdAt     DateTime @default(now()) @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
-  user        User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
-  assignments RiderAssignment[]
-  deliveries  Delivery[]
-  syncRecords DeliverySyncRecord[]
-  proofs      DeliveryProof[]
+  user          User                 @relation(fields: [userId], references: [id], onDelete: Restrict)
+  defaultRoutes Route[]              @relation("RouteDefaultRider")
+  shifts        RiderShift[]
+  assignments   RiderAssignment[]
+  deliveries    Delivery[]
+  syncRecords   DeliverySyncRecord[]
+  proofs        DeliveryProof[]
 
   @@map("rider_profiles")
 }
@@ -663,17 +679,20 @@ model IdempotencyRecord {
 // -----------------------------------------------------------------------------
 
 model Route {
-  id          String   @id @default(uuid()) @db.Uuid
-  code        String   @unique @db.VarChar(20)
-  name        String   @db.VarChar(120)
-  description String?  @db.VarChar(500)
-  isActive    Boolean  @default(true)
-  createdAt   DateTime @default(now()) @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @db.Timestamptz(3)
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique @db.VarChar(20)
+  name           String   @db.VarChar(120)
+  description    String?  @db.VarChar(500)
+  isActive       Boolean  @default(true)
+  /// Rider who runs this route unless a dated RiderAssignment overrides it.
+  defaultRiderId String?  @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
-  stops       RouteStop[]
-  assignments RiderAssignment[]
-  deliveries  Delivery[]
+  defaultRider RiderProfile?     @relation("RouteDefaultRider", fields: [defaultRiderId], references: [id], onDelete: SetNull)
+  stops        RouteStop[]
+  assignments  RiderAssignment[]
+  deliveries   Delivery[]
 
   @@map("routes")
 }
@@ -798,6 +817,9 @@ model DeliveryProof {
   riderId       String            @db.Uuid
   type          DeliveryProofType
   fileUrl       String?           @db.VarChar(1024)
+  /// Compressed photo bytes (kept in the DB so ephemeral hosts lose nothing).
+  photoData     Bytes?
+  photoMime     String?           @db.VarChar(40)
   latitude      Decimal?          @db.Decimal(9, 6)
   longitude     Decimal?          @db.Decimal(9, 6)
   /// Device time of capture (may precede upload when offline).
@@ -832,6 +854,42 @@ model DeliveryEvent {
   @@map("delivery_events")
 }
 
+/// Server-issued, signed, time-bounded shift authorization. The rider app
+/// fetches it while online at shift start; offline actions carry its token so
+/// a late sync can be verified against server time instead of the phone clock.
+model RiderShift {
+  id                 String    @id @default(uuid()) @db.Uuid
+  riderId            String    @db.Uuid
+  deliveryDate       DateTime  @db.Date
+  /// Server time at issue — the anchor for offline elapsed-time evidence.
+  issuedAt           DateTime  @db.Timestamptz(3)
+  /// Device wall-clock reading the app reported at issue. Elapsed time on the
+  /// device is measured from this, so a uniformly wrong phone clock cancels out.
+  deviceClockAtIssue DateTime  @db.Timestamptz(3)
+  /// Lockout instant for the delivery date (snapshot of config at issue).
+  windowEndsAt       DateTime  @db.Timestamptz(3)
+  /// Offline actions are only accepted if they reach the server before this.
+  syncDeadline       DateTime  @db.Timestamptz(3)
+  revokedAt          DateTime? @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @db.Timestamptz(3)
+
+  rider RiderProfile @relation(fields: [riderId], references: [id], onDelete: Restrict)
+
+  @@index([riderId, deliveryDate])
+  @@map("rider_shifts")
+}
+
+/// Marks a business date whose delivery manifest is frozen (order cutoff has
+/// passed and the manifest was materialized).
+model DeliveryManifest {
+  id               String    @id @default(uuid()) @db.Uuid
+  deliveryDate     DateTime  @unique @db.Date
+  frozenAt         DateTime  @db.Timestamptz(3)
+  lockoutAppliedAt DateTime? @db.Timestamptz(3)
+
+  @@map("delivery_manifests")
+}
+
 /// One mutation queued by the rider app while offline. The unique
 /// (riderId, clientMutationId) pair makes replays safe.
 model DeliverySyncRecord {
@@ -861,23 +919,26 @@ model DeliverySyncRecord {
 // -----------------------------------------------------------------------------
 
 model Offer {
-  id                   String    @id @default(uuid()) @db.Uuid
-  code                 String    @unique @db.VarChar(30)
-  title                String    @db.VarChar(120)
-  description          String?   @db.VarChar(500)
+  id                   String           @id @default(uuid()) @db.Uuid
+  code                 String           @unique @db.VarChar(30)
+  title                String           @db.VarChar(120)
+  description          String?          @db.VarChar(500)
   type                 OfferType
   /// Percentage (0–100) for PERCENT_DISCOUNT, INR amount otherwise.
-  value                Decimal   @db.Decimal(12, 2)
-  maxDiscountAmount    Decimal?  @db.Decimal(12, 2)
-  minTransactionAmount Decimal?  @db.Decimal(12, 2)
-  validFrom            DateTime  @db.Timestamptz(3)
-  validUntil           DateTime  @db.Timestamptz(3)
+  value                Decimal          @db.Decimal(12, 2)
+  maxDiscountAmount    Decimal?         @db.Decimal(12, 2)
+  minTransactionAmount Decimal?         @db.Decimal(12, 2)
+  validFrom            DateTime         @db.Timestamptz(3)
+  validUntil           DateTime         @db.Timestamptz(3)
   totalRedemptionLimit Int?
-  perCustomerLimit     Int       @default(1)
-  isActive             Boolean   @default(true)
-  createdById          String    @db.Uuid
-  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
-  updatedAt            DateTime  @updatedAt @db.Timestamptz(3)
+  perCustomerLimit     Int              @default(1)
+  eligibility          OfferEligibility @default(ALL_CUSTOMERS)
+  /// INTRO_PRICE only: product category the intro price applies to.
+  productCategory      String?          @db.VarChar(60)
+  isActive             Boolean          @default(true)
+  createdById          String           @db.Uuid
+  createdAt            DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime         @updatedAt @db.Timestamptz(3)
 
   createdBy   User              @relation("OfferCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   redemptions OfferRedemption[]
@@ -929,6 +990,8 @@ model Reward {
   type            RewardType
   streakThreshold Int?
   points          Int
+  /// INR wallet credit granted with the reward (server-side only).
+  walletCredit    Decimal?   @db.Decimal(12, 2)
   isActive        Boolean    @default(true)
   createdAt       DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @db.Timestamptz(3)
