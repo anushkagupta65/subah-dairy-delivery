@@ -37,7 +37,7 @@ export function computeStreak(daysDesc: StreakDay[], failedPaymentDates: Set<str
   return streak;
 }
 
-export async function recomputeStreak(tx: Tx, customerId: string) {
+export async function recomputeStreak(tx: Tx, customerId: string, at?: Date) {
   const deliveries = await tx.delivery.findMany({
     where: { customerId },
     orderBy: { deliveryDate: 'desc' },
@@ -59,12 +59,12 @@ export async function recomputeStreak(tx: Tx, customerId: string) {
       lastQualifyingDate: lastDelivered?.deliveryDate ?? null,
     },
   });
-  await awardMilestones(tx, customerId, current);
+  await awardMilestones(tx, customerId, current, at);
   return current;
 }
 
 /** Each milestone is awarded at most once per customer, ever. */
-export async function awardMilestones(tx: Tx, customerId: string, streak: number) {
+export async function awardMilestones(tx: Tx, customerId: string, streak: number, at?: Date) {
   const rewards = await tx.reward.findMany({
     where: { isActive: true, type: 'STREAK_MILESTONE', streakThreshold: { lte: streak } },
   });
@@ -82,11 +82,12 @@ export async function awardMilestones(tx: Tx, customerId: string, streak: number
         amount: reward.walletCredit,
         description: `Streak reward: ${reward.name}`,
         idempotencyKey: `reward:${key}`,
+        at,
       });
       walletTransactionId = entry.transaction.id;
     }
     await tx.rewardTransaction.create({
-      data: { customerId, rewardId: reward.id, type: 'EARNED', points: reward.points, idempotencyKey: key, walletTransactionId, note: reward.name },
+      data: { customerId, rewardId: reward.id, type: 'EARNED', points: reward.points, idempotencyKey: key, walletTransactionId, note: reward.name, ...(at ? { createdAt: at } : {}) },
     });
     await tx.customerStreak.update({ where: { customerId }, data: { rewardPointsBalance: { increment: reward.points } } });
     awarded.push(reward.code);

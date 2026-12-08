@@ -169,7 +169,7 @@ export async function recordOutcome(tx: Tx, input: OutcomeInput): Promise<Outcom
       data: { status: target === 'DELIVERED' ? 'FULFILLED' : 'FAILED' },
     });
   }
-  await recomputeStreak(tx, delivery.customerId);
+  await recomputeStreak(tx, delivery.customerId, input.ledgerAt ? new Date(input.ledgerAt.getTime() + 1000) : undefined);
   return { status: 'APPLIED', deliveryStatus: target, chargedAmount };
 }
 

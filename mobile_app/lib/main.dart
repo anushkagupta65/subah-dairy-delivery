@@ -1,10 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import 'app/core/routes/app_pages.dart';
+import 'app/core/routes/app_routes.dart';
+import 'app/core/services/api_client.dart';
+import 'app/core/services/connectivity_service.dart';
+import 'app/core/services/session_service.dart';
 import 'app/core/theme/app_theme.dart';
+import 'app/data/local/offline_store.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await Get.putAsync(() => SessionService().init(), permanent: true);
+  await Get.putAsync(() => ConnectivityService().init(), permanent: true);
+  Get.put(ApiClient(), permanent: true);
+  await Get.putAsync(() => OfflineStore().init(), permanent: true);
   runApp(const SubahApp());
 }
 
@@ -18,11 +28,8 @@ class SubahApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       themeMode: ThemeMode.light,
-      home: const Scaffold(
-        body: Center(
-          child: Text('Subah — Freshness, delivered every morning.'),
-        ),
-      ),
+      initialRoute: AppRoutes.splash,
+      getPages: AppPages.pages,
     );
   }
 }

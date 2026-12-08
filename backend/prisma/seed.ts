@@ -32,6 +32,8 @@ const AREAS = [
   { route: 'R2', area: 'HSR Layout Sector 2', pincode: '560102', lat: 12.9116, lng: 77.6474 },
 ];
 
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
+
 async function truncate() {
   const tables = await prisma.$queryRaw<{ tablename: string }[]>`
     SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'`;
@@ -131,7 +133,7 @@ async function main() {
         customerId: profile.id,
         label: 'Home',
         line1: `Flat ${101 + i * 7}, ${['Sunrise', 'Lakeview', 'Green Meadows', 'Palm Court', 'Silver Oak'][i % 5]} Apartments`,
-        line2: `${(i % 9) + 1}th Cross, ${area.area}`,
+        line2: `${ordinal((i % 9) + 1)} Cross, ${area.area}`,
         landmark: ['Near BDA complex', 'Opp. park', 'Behind temple', 'Near bakery'][i % 4],
         city: 'Bengaluru',
         state: 'Karnataka',
