@@ -11,13 +11,14 @@ export interface NavItem {
 
 interface AdminLayoutProps {
   navItems: NavItem[];
+  footer?: ReactNode;
 }
 
 /**
  * Responsive admin shell: fixed sidebar on large screens, slide-over drawer
  * below `lg`. Pages render through <Outlet />.
  */
-export function AdminLayout({ navItems }: AdminLayoutProps) {
+export function AdminLayout({ navItems, footer }: AdminLayoutProps) {
   const [isNavOpen, setIsNavOpen] = useState(false);
 
   const nav = (
@@ -53,9 +54,10 @@ export function AdminLayout({ navItems }: AdminLayoutProps) {
 
   return (
     <div className="min-h-screen bg-canvas">
-      <aside className="fixed inset-y-0 left-0 hidden w-60 border-r border-line bg-surface lg:block">
+      <aside className="fixed inset-y-0 left-0 hidden w-60 flex-col border-r border-line bg-surface lg:flex">
         {brand}
-        {nav}
+        <div className="flex-1 overflow-y-auto">{nav}</div>
+        {footer && <div className="border-t border-line-soft p-3">{footer}</div>}
       </aside>
 
       {isNavOpen && (
@@ -74,6 +76,7 @@ export function AdminLayout({ navItems }: AdminLayoutProps) {
               </button>
             </div>
             {nav}
+            {footer && <div className="border-t border-line-soft p-3">{footer}</div>}
           </aside>
         </div>
       )}
