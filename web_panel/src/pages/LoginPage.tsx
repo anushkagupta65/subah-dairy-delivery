@@ -7,6 +7,9 @@ import { useAuth, type AdminUser } from '../services/auth';
 export function LoginPage() {
   const { user, login } = useAuth();
   const navigate = useNavigate();
+  const [mode, setMode] = useState<'password' | 'otp'>('password');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState<'phone' | 'otp'>('phone');
@@ -20,7 +23,11 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      if (step === 'phone') {
+      if (mode === 'password') {
+        const r = await post<{ accessToken: string; user: AdminUser }>('/auth/admin/login', { email, password });
+        login(r.accessToken, r.user);
+        navigate('/', { replace: true });
+      } else if (step === 'phone') {
         await post('/auth/request-otp', { phone });
         setStep('otp');
       } else {
@@ -49,19 +56,70 @@ export function LoginPage() {
         </div>
         <Card>
           <CardBody>
-            <form onSubmit={submit} className="flex flex-col gap-4">
-              <Input label="Admin phone number" inputMode="tel" placeholder="90000 00001" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={step === 'otp'} autoFocus required />
-              {step === 'otp' && (
-                <Input label="One-time password" inputMode="numeric" maxLength={6} placeholder="6-digit OTP" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))} hint="Demo environment: use the mock OTP from the README." autoFocus required />
-              )}
-              <ErrorBanner message={error} />
-              <Button type="submit" isLoading={busy}>{step === 'phone' ? 'Send OTP' : 'Verify & sign in'}</Button>
-              {step === 'otp' && (
-                <button type="button" className="text-xs text-ink-secondary hover:text-ink" onClick={() => { setStep('phone'); setOtp(''); }}>
-                  Use a different number
+            {mode === 'password' ? (
+              <form onSubmit={submit} className="flex flex-col gap-4">
+                <Input label="Email" type="email" autoComplete="username" placeholder="admin@subah.test" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus required />
+                <Input label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+                <ErrorBanner message={error} />
+                <Button type="submit" isLoading={busy}>
+                  Sign in
+                </Button>
+                <button
+                  type="button"
+                  className="text-xs text-ink-secondary hover:text-ink"
+                  onClick={() => {
+                    setMode('otp');
+                    setError(null);
+                  }}
+                >
+                  Sign in with phone OTP instead
                 </button>
-              )}
-            </form>
+              </form>
+            ) : (
+              <form onSubmit={submit} className="flex flex-col gap-4">
+                <Input label="Admin phone number" inputMode="tel" placeholder="90000 00001" value={phone} onChange={(e) => setPhone(e.target.value)} disabled={step === 'otp'} autoFocus required />
+                {step === 'otp' && (
+                  <Input
+                    label="One-time password"
+                    inputMode="numeric"
+                    maxLength={6}
+                    placeholder="6-digit OTP"
+                    value={otp}
+                    onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                    hint="Demo environment: use the mock OTP from the README."
+                    autoFocus
+                    required
+                  />
+                )}
+                <ErrorBanner message={error} />
+                <Button type="submit" isLoading={busy}>
+                  {step === 'phone' ? 'Send OTP' : 'Verify & sign in'}
+                </Button>
+                {step === 'otp' && (
+                  <button
+                    type="button"
+                    className="text-xs text-ink-secondary hover:text-ink"
+                    onClick={() => {
+                      setStep('phone');
+                      setOtp('');
+                    }}
+                  >
+                    Use a different number
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="text-xs text-ink-secondary hover:text-ink"
+                  onClick={() => {
+                    setMode('password');
+                    setStep('phone');
+                    setError(null);
+                  }}
+                >
+                  Sign in with email and password instead
+                </button>
+              </form>
+            )}
           </CardBody>
         </Card>
       </div>

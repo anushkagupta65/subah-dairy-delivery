@@ -11,6 +11,7 @@ import { syncManifest } from '../src/modules/deliveries/manifest.service';
 import { recordOutcome } from '../src/modules/deliveries/delivery.service';
 import { postLedgerEntry } from '../src/modules/wallet/wallet.service';
 import { recomputeStreak } from '../src/modules/streaks/streak.service';
+import { hashPassword } from '../src/utils/password';
 
 const prisma = new PrismaClient();
 const HISTORY_DAYS = 8;
@@ -46,7 +47,7 @@ async function main() {
   console.log(`Seeding for business date ${today} (IST)…`);
   await truncate();
 
-  const admin = await prisma.user.create({ data: { phone: '+919000000001', fullName: 'Subah Admin', email: 'admin@subah.test', role: 'ADMIN' } });
+  const admin = await prisma.user.create({ data: { phone: '+919000000001', fullName: 'Subah Admin', email: 'admin@subah.test', passwordHash: hashPassword(process.env.SEED_ADMIN_PASSWORD || 'SubahDemo@2026'), role: 'ADMIN' } });
   await prisma.deliveryConfiguration.create({
     data: {
       subscriptionCutoffMinutes: 20 * 60,

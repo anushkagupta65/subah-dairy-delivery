@@ -26,6 +26,14 @@ authRouter.post(
 );
 
 authRouter.post(
+  '/admin/login',
+  asyncHandler(async (req, res) => {
+    const body = z.object({ email: z.string().email().max(254), password: z.string().min(1).max(200) }).parse(req.body);
+    ok(res, await auth.adminPasswordLogin({ ...body, userAgent: req.headers['user-agent'] }));
+  }),
+);
+
+authRouter.post(
   '/refresh',
   asyncHandler(async (req, res) => {
     const body = z.object({ refreshToken: z.string().min(20) }).parse(req.body);

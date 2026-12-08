@@ -4,6 +4,7 @@ import { UserRole } from '@prisma/client';
 import { prisma } from '../../database/prisma';
 import { env } from '../../config/env';
 import { AppError, badRequest, unauthorized } from '../../utils/http';
+import { hashPassword, verifyPassword } from '../../utils/password';
 
 const OTP_TTL_MS = 5 * 60_000;
 const sha256 = (v: string) => crypto.createHash('sha256').update(v).digest('hex');
@@ -80,6 +81,31 @@ export async function verifyOtp(input: { phone: string; otp: string; challengeId
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
   const tokens = await issueSession(user, input.deviceId, input.userAgent);
   return { ...tokens, isNewUser, user: { id: user.id, phone: user.phone, fullName: user.fullName, role: user.role } };
+}
+
+// Burns comparable CPU when the email is unknown, so response time doesn't reveal which emails exist.
+const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
+
+/** Admin-panel login with email + password. Only ADMIN accounts with a password set can use it. */
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_FAILURES = 10;
+const loginFailures = new Map<string, number[]>(); // per-process; fine for a single instance
+
+export async function adminPasswordLogin(input: { email: string; password: string; userAgent?: string }) {
+  const email = input.email.trim().toLowerCase();
+  const recent = (loginFailures.get(email) ?? []).filter((t) => t > Date.now() - LOGIN_WINDOW_MS);
+  if (recent.length >= LOGIN_MAX_FAILURES) throw new AppError('Too many failed attempts. Try again in 15 minutes.', 429, 'RATE_LIMITED');
+  const user = await prisma.user.findUnique({ where: { email } });
+  const valid = verifyPassword(input.password, user?.passwordHash ?? DUMMY_HASH) && !!user?.passwordHash;
+  if (!user || !valid || user.role !== UserRole.ADMIN) {
+    loginFailures.set(email, [...recent, Date.now()]);
+    throw unauthorized('Incorrect email or password');
+  }
+  loginFailures.delete(email);
+  if (user.status !== 'ACTIVE') throw unauthorized('This account is not active. Contact support.');
+  await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+  const tokens = await issueSession(user, undefined, input.userAgent);
+  return { ...tokens, isNewUser: false, user: { id: user.id, phone: user.phone, fullName: user.fullName, role: user.role } };
 }
 
 export async function refresh(refreshToken: string) {
