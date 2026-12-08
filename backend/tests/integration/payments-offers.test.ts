@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { prisma } from '../../src/database/prisma';
 import { handleWebhook, markFailed, settlePayment, verifyCheckout } from '../../src/modules/payments/payment.service';
 import { verifyCheckoutSignature } from '../../src/modules/payments/razorpay';
+import { offersForCustomer } from '../../src/modules/offers/offers.service';
 import { balanceOf, resetDb, world } from '../fixtures';
 
 beforeEach(resetDb);
@@ -103,5 +104,19 @@ describe('Razorpay verification & wallet credit', () => {
     const webhook = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: { id: 'pay_E', order_id: payment.providerOrderId } } } });
     expect((await handleWebhook(webhook, false)).status).toBe('IGNORED');
     expect(await balanceOf(w.customer.profile.id)).toBe(0);
+  });
+
+  it('"Save up to" preview for a capped % cashback is the cap, not the value at the minimum recharge', async () => {
+    const w = await world({ today: '2026-12-08', balance: 0 });
+    await prisma.offer.create({
+      data: {
+        code: 'CASHBACK5', title: '5% cashback', type: 'WALLET_CASHBACK', value: 5, maxDiscountAmount: 150, minTransactionAmount: 1000,
+        validFrom: new Date(Date.now() - 86_400_000), validUntil: new Date(Date.now() + 86_400_000), perCustomerLimit: 3, createdById: w.admin.id,
+      },
+    });
+    const list = await offersForCustomer(w.customer.profile.id);
+    expect(list.find((o) => o.code === 'CASHBACK5')).toMatchObject({ estimatedSavings: 150, eligible: true });
+    const at2000 = await offersForCustomer(w.customer.profile.id, 2000);
+    expect(at2000.find((o) => o.code === 'CASHBACK5')?.estimatedSavings).toBe(100); // a specific amount still previews exactly
   });
 });

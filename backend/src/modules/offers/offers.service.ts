@@ -25,6 +25,9 @@ export async function offersForCustomer(customerId: string, rechargeAmount?: num
         const atMin = evaluateRechargeOffer(rule, rule.minTransactionAmount, now, usage);
         benefitPreview = atMin.benefit || null;
       }
+      // Shown as "Save up to …": without a specific amount, a capped percentage
+      // cashback is worth up to its cap, not the value at the minimum recharge.
+      if (rechargeAmount === undefined && rule.type === 'WALLET_CASHBACK' && rule.maxDiscountAmount) benefitPreview = rule.maxDiscountAmount;
     } else {
       // Intro price: preview savings on one unit of the matching category.
       const sample = await prisma.product.findFirst({ where: { isActive: true, ...(rule.productCategory ? { category: rule.productCategory } : {}) }, orderBy: { sortOrder: 'asc' } });
