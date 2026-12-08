@@ -2,8 +2,8 @@
 
 Base URL: `http://localhost:5001/api`. All bodies are JSON and all inputs are validated with Zod.
 
-- **Success:** `{ "data": … }`
-- **Error:** `{ "error": { "code": "CUTOFF_PASSED", "message": "…", "details": { … } } }`, with HTTP 400, 401, 403, 404, 409 or 422.
+- **Success:** `{ "success": true, "data": … }`
+- **Error:** `{ "success": false, "code": "CUTOFF_PASSED", "message": "…", "details": { … } }`, with HTTP 400, 401, 403, 404, 409 or 422.
 - **Auth:** `Authorization: Bearer <accessToken>`. Role guards: `/consumer/*` and `/payments/*` require CONSUMER, `/rider/*` requires RIDER and `/admin/*` requires ADMIN.
 - **Money and time:** amounts are rupees with two decimals. Business dates are `YYYY-MM-DD` in IST. Instants are ISO-8601 UTC.
 - **Trust boundary:** the server never trusts a client-supplied price, balance, discount, status or reward value.
@@ -20,6 +20,7 @@ Base URL: `http://localhost:5001/api`. All bodies are JSON and all inputs are va
 | Method | Path | Body / notes |
 | --- | --- | --- |
 | POST | `/request-otp` | `{ phone }`. No SMS is sent. The OTP is `MOCK_OTP` (`123456`). |
+| POST | `/admin/login` | `{ email, password }` → tokens. ADMIN accounts only. Same 401 message for every failure; 10 failures per email in 15 min → 429. |
 | POST | `/verify-otp` | `{ phone, otp }` → `{ accessToken, refreshToken, user }`. Unknown phones become new consumers. |
 | POST | `/refresh` | `{ refreshToken }` → new pair. Refresh sessions are stored hashed and rotated. |
 | POST | `/logout` | `{ refreshToken }`. Revokes the session. |
@@ -54,8 +55,8 @@ Base URL: `http://localhost:5001/api`. All bodies are JSON and all inputs are va
 A date-sensitive change made after cutoff returns **409**:
 
 ```json
-{ "error": { "code": "CUTOFF_PASSED", "message": "Orders for 2026-12-09 are locked…",
-  "details": { "requestedDate": "2026-12-09", "effectiveDate": "2026-12-10", "cutoffAt": "…" } } }
+{ "success": false, "code": "CUTOFF_PASSED", "message": "Orders for 2026-12-09 are locked…",
+  "details": { "effectiveDate": "2026-12-10", … } }
 ```
 
 To apply the change, the client resends the same request with `confirmEffectiveDate: "2026-12-10"`. If that date doesn't match the server's current effective date, the request is rejected again. The server never applies a different date silently.
@@ -64,11 +65,11 @@ To apply the change, the client resends the same request with `confirmEffectiveD
 
 | Method | Path | Notes |
 | --- | --- | --- |
-| GET | `/config` | `{ configured, keyId }`. The key id only; the secret is never returned. |
+| GET | `/config` | `{ enabled, keyId, minAmount, maxAmount }`. The key id only; the secret is never returned. The server refuses to start with a non-test (`rzp_live_`) key. |
 | GET | `/preview?amount&offerCode` | Server-computed bonus or cashback. |
 | POST | `/orders` | `{ amount, offerCode? }` → a Razorpay order created by the server. |
 | POST | `/verify` | `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`. HMAC verified, then the wallet and offer are credited once. |
-| POST | `/failed` | `{ orderId, reason }`. Records a failed attempt; this breaks that day's streak. |
+| POST | `/failed` | `{ orderId, reason, cancelled? }`. No money moves. `cancelled: true` (customer closed checkout) → `CANCELLED`, no streak effect; otherwise `FAILED`, which breaks that day's streak. A later signed capture still credits once. |
 | POST | `/webhook` | Raw body with the `X-Razorpay-Signature` header. No auth. Idempotent. |
 
 ## Rider (`/rider`)

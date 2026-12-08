@@ -94,3 +94,36 @@ Login, Dashboard, Tomorrow's demand (locked state), Delivery status (with proof)
 - `backend/Dockerfile`, `render.yaml`, `.github/workflows/ci.yml` and `docs/DEPLOYMENT.md` were added. **Nothing has been deployed.** There's no hosting-account access, and the Docker image wasn't built locally because the daemon wasn't running. CI hasn't run yet because the changes haven't been pushed.
 - Razorpay end-to-end is blocked on test-mode keys. The payment logic is covered by integration tests that use a test secret.
 - The APK download link and the screen recording depend on the hosted backend.
+
+## Task 04: Final completion, test accounts and submission readiness (2026-12-08)
+
+### Changes
+- **Admin email/password login:** `POST /api/auth/admin/login`.
+  - Nullable `User.passwordHash` (migration `admin_password_login`), scrypt with a timing-safe compare.
+  - ADMIN accounts only; the same error for every failure; an in-memory limit on failed attempts.
+  - Seeded as `admin@subah.test` / `SubahDemo@2026`, overridable with `SEED_ADMIN_PASSWORD`.
+  - The admin panel signs in with email/password by default, with phone OTP still available.
+- **Bug fix, cutoff:** if an admin moved the cutoff later after tomorrow's manifest had frozen, a consumer skip returned 200 but the stop stayed on the route (and would have been charged). Cutoff status now treats frozen manifest dates as locked (`liveCutoffStatus`). Unit and integration regression tests added; the integration test was confirmed to fail without the fix.
+- **Razorpay:**
+  - New `CANCELLED` payment status (migration `payment_cancelled_status`). Closing checkout no longer counts as a failed payment, so it no longer breaks the streak.
+  - Live keys (anything not `rzp_test_`) are refused at startup.
+  - New tests for cancelled, failed-then-captured, a `payment.failed` webhook after success, and a foreign customer's order.
+- **Production URLs:** the admin panel only falls back to `localhost` in the dev server. Flutter release builds require `--dart-define=API_BASE_URL` and show a configuration error otherwise; the dev fallbacks are compiled out.
+- **Demo seed:** `seed:demo` now also sets the cutoff to 23:30, so the skip flow can be demonstrated in the evening. Added `scripts/verify_demo_flow.py` (live end-to-end check).
+- **Docs:** `docs/TEST_CREDENTIALS.md`, `docs/FINAL_COMPLETION_CHECKLIST.md`, `docs/SUBMISSION_CHECKLIST.md`; rewrote `docs/DEPLOYMENT.md`. Fixed README/API doc mismatches (error format, offer thresholds, payment config fields).
+
+### Validation (run 2026-12-08)
+| Check | Result |
+|---|---|
+| `backend: npm test` | 70/70 passed (10 files) |
+| `backend: npm run typecheck` / `npm run build` | exit 0 / exit 0 |
+| `web_panel: npm run lint` / `npm run build` | exit 0 / built |
+| `mobile_app: flutter analyze` / `flutter test` | No issues / 8 passed |
+| `flutter build apk --release` (placeholder API URL) | Built, 20.0 MB; binary contains only the given URL |
+| `docker build` + run against a fresh `postgres:16` | Migrations applied, production start, health OK, seed OK, admin login OK, CORS allow/deny OK |
+| `scripts/verify_demo_flow.py` vs local API | Steps 1–4 and 6–9 pass before cutoff; 5a–5c pass after cutoff |
+| Demo accounts (admin password + OTP, consumer, rider), role guards | Verified over HTTP after re-seeding |
+| Secret scan of the full git history | No keys or private keys; only documented dev placeholders |
+
+### Still blocked
+Hosting (Render/Vercel accounts), the APK link (needs the hosted API), the Razorpay end-to-end recharge (needs test keys), the screen recording, and the first CI run (needs a push).

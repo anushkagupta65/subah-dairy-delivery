@@ -11,7 +11,14 @@ Subah is a dairy-subscription platform. Consumers subscribe to milk, curd, panee
 | API | `backend/` | Node 20, Express, TypeScript, Prisma 6, Zod, JWT, Vitest |
 | Database | — | PostgreSQL 16 (timestamps in UTC, business dates in `Asia/Kolkata`) |
 
-> **Hosting status:** the backend and admin panel are **not deployed yet**. No hosted URLs or APK download link are listed here because none have been verified. See [Deployment](#deployment).
+> **Hosting status:** the backend and admin panel are **not deployed yet**. No hosted URLs or APK download link are listed here because none have been verified. See [Deployment](#deployment) and [docs/SUBMISSION_CHECKLIST.md](docs/SUBMISSION_CHECKLIST.md).
+
+| Link | Status |
+| --- | --- |
+| Hosted API | _pending deployment_ |
+| Hosted admin panel | _pending deployment_ (local: http://localhost:5173) |
+| Android APK | _pending (built after the API is hosted)_ |
+| Test accounts | [docs/TEST_CREDENTIALS.md](docs/TEST_CREDENTIALS.md) |
 
 ---
 
@@ -25,7 +32,7 @@ Subah is a dairy-subscription platform. Consumers subscribe to milk, curd, panee
 ```
 
 - **Modules** (`backend/src/modules/*`): auth, catalog, subscriptions, deliveries, wallet, payments, offers, streaks, rider, consumer, admin and settings. Each module separates routes (Zod-validated) from service code. Every multi-record change runs inside a Prisma transaction.
-- **Response format:** successful responses are `{ data }`. Errors are `{ error: { code, message, details? } }`.
+- **Response format:** successful responses are `{ success: true, data }`. Errors are `{ success: false, code, message, details? }`.
 - **Delivery manifest:** the `Delivery` rows for a date are created from active subscriptions, skips, pauses and add-ons by the pure function `planner.ts`. Until cutoff, every consumer change re-syncs that date. At cutoff, `DeliveryManifest.frozenAt` locks the date. The rider route, the admin demand sheet and the consumer calendar all read the same rows.
 - **Wallet:** an append-only ledger (database triggers reject UPDATE/DELETE). Each entry locks the wallet row (`SELECT … FOR UPDATE`) and carries a unique idempotency key, e.g. `delivery:<id>`, `payment:<id>` or `offer-bonus:<paymentId>`. Balances are only ever computed on the server.
 - **Time:** every business rule takes `now` as a parameter and works in IST (`utils/time.ts`), so the tests are deterministic.
@@ -45,7 +52,7 @@ cp .env.example .env          # edit DATABASE_URL / secrets if needed
 npm install
 npx prisma migrate dev        # applies all migrations, generates the client
 npm run seed:demo             # demo data (see below)
-npm run dev
+npm run dev                   # or: npm run build && npm start
 
 # 2. Admin panel  → http://localhost:5173
 cd ../web_panel
@@ -55,8 +62,9 @@ npm install && npm run dev
 # 3. Mobile app
 cd ../mobile_app
 flutter pub get
-flutter run                                   # Android emulator → 10.0.2.2:5001 by default
+flutter run                                   # debug: Android emulator → 10.0.2.2:5001 by default
 flutter run --dart-define=API_BASE_URL=https://<your-api>/api   # any other backend
+# Release builds have NO default URL: API_BASE_URL is required (see Deployment).
 ```
 
 ### Environment configuration (`backend/.env`)
@@ -73,6 +81,9 @@ flutter run --dart-define=API_BASE_URL=https://<your-api>/api   # any other back
 | `OFFLINE_SYNC_GRACE_MINUTES` | How long after lockout queued rider actions are still accepted. Default `180`. |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay **test-mode** keys. If empty, recharge is disabled and reports "not configured". |
 | `ENABLE_JOBS` | Runs the 1-minute cutoff/lockout scheduler. |
+| `SEED_ADMIN_PASSWORD`, `SEED_CUTOFF`, `SEED_LOCKOUT` | Seed only: admin panel password (default is the documented demo password), and demo cutoff/lockout times. |
+
+Admin panel (`web_panel/.env`): `VITE_API_BASE_URL` (required for production builds; only the dev server falls back to `http://localhost:5001/api`).
 
 Business settings (cutoff 20:00, lockout 07:00, low-balance threshold) are stored in the database and edited from **Admin → Settings**, not from environment variables.
 
@@ -87,11 +98,11 @@ The migrations include hand-written CHECK constraints, partial unique indexes an
 
 ### Seed data
 
-`npm run prisma:seed` uses real-world times. `npm run seed:demo` sets the rider lockout to 23:30 so the rider flow can be demonstrated in daytime; reset it in Admin → Settings. Both seeds **truncate all tables** and create:
+`npm run prisma:seed` uses the real business times (cutoff 20:00, lockout 07:00). `npm run seed:demo` sets the cutoff **and** the rider lockout to 23:30, so the whole flow can be demonstrated during the day or evening. Reset them in Admin → Settings. Run the demo seed *before* the cutoff it sets: once tomorrow's orders are frozen, they stay frozen even if the cutoff is moved later. Both seeds **truncate all tables**; the credentials are fixed, so re-seeding never changes them. They create:
 
 - 6 products, 20 customers on 2 routes, 2 riders with today's and tomorrow's assignments, and 1 admin.
 - 8 days of delivered history charged through the real ledger code, which produces streaks and a 7-day milestone reward.
-- Offers `RECHARGE100` (₹100 bonus on ₹1,000+), `CASHBACK5` (5%, capped at ₹50) and `MILK7AT1` (₹1 milk for the first 7 deliveries, new customers only).
+- Offers `RECHARGE100` (₹100 bonus on a ₹2,000+ recharge, once per customer), `CASHBACK5` (5% on ₹1,000+, capped at ₹150, 3 uses) and `MILK7AT1` (₹1 milk for the first 7 deliveries, new customers only).
 
 ### Tests
 
@@ -99,34 +110,37 @@ The migrations include hand-written CHECK constraints, partial unique indexes an
 cd backend && npm test      # Vitest, uses a separate `subah_test` database (created automatically from DATABASE_URL)
 ```
 
-There are 60 tests across 9 files:
-- Unit tests: cutoff, planner, offers, offline evidence, and lockout/streak.
-- Integration tests: wallet deductions and duplicate prevention, offline sync including the 6:55 → 7:20 case, Razorpay signature/duplicate/offer credit, and the cutoff confirmation flow.
+There are 70 tests across 10 files:
+- Unit tests: cutoff (including frozen manifests), planner, offers, offline evidence, and lockout/streak.
+- Integration tests: wallet deductions and duplicate prevention, offline sync including the 6:55 → 7:20 case, Razorpay signature/duplicate/offer credit/failed/cancelled/webhook, the cutoff confirmation flow, and auth (admin password login, role guards, logout).
 
 The web panel is checked with `npm run lint && npm run build`. The mobile app is checked with `flutter analyze && flutter test`.
+
+`scripts/verify_demo_flow.py` runs the main assessment flow against a running API: skip → rider route → demand, post-cutoff confirmation, offline sync, lockout, no charge for missed stops, and the Razorpay configuration. It changes data, so re-seed afterwards.
 
 ---
 
 ## Mock OTP and demo credentials
 
-**OTP for every account: `123456`.** Unknown numbers are signed up as new consumers.
+**Mock OTP for every phone login: `123456`.** No SMS is sent. Unknown numbers are signed up as new consumers. All data is fictional.
 
-| Role | Account state | Login | OTP |
+| Role | Account state | Login | Password / OTP |
 | --- | --- | --- | --- |
-| Consumer | Priya Sharma: active subscriptions, wallet balance, 8-day streak, 7+ days of history | `+919800000001` | `123456` |
-| Consumer | New account, no subscription or address | `+919800000099` | `123456` |
-| Rider | Ravi: route R1 assigned today and tomorrow | `+919000000101` | `123456` |
-| Rider | Suresh: route R2 | `+919000000102` | `123456` |
-| Admin | Full access (admin panel, phone login) | `+919000000001` | `123456` |
+| Consumer | Priya Sharma: 2 active subscriptions, wallet balance, 8-day streak, 7+ days of history | `+919800000001` (or `9800000001`) | OTP `123456` |
+| Consumer | New account, no subscription or address | `+919800000099` | OTP `123456` |
+| Rider | Ravi Kumar: route R1, 10 stops today and tomorrow | `+919000000101` | OTP `123456` |
+| Admin | Full access, admin panel | `admin@subah.test` | Password `SubahDemo@2026` (or phone `+919000000001` + OTP `123456`) |
 
-These credentials apply to a locally seeded database. A hosted database would need to be seeded with the same command.
+More detail, including what each account shows, how they were verified, and the second rider: [docs/TEST_CREDENTIALS.md](docs/TEST_CREDENTIALS.md). These accounts exist after seeding. A hosted database needs the same seed command, and should be given its own `SEED_ADMIN_PASSWORD`.
 
 ---
 
 ## Razorpay test-mode setup
 
-1. In the Razorpay dashboard, switch to **Test Mode**. Go to *Settings → API Keys* and generate a key.
-2. Put `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env`, or in the host's secret store. **Never commit them.** The app receives only the key id, from `GET /api/payments/config`.
+**Status:** the integration is complete and covered by tests, but it hasn't been run against Razorpay, because no test keys are configured. With no keys, `GET /api/health` reports `"payments":"not-configured"` and the app's Add money screen explains that recharge is unavailable.
+
+1. Sign up at https://dashboard.razorpay.com. Test mode needs no KYC. Switch the toggle at the top to **Test Mode**, then go to *Account & Settings → API Keys → Generate Test Key*. The key id starts with `rzp_test_`. Never use `rzp_live_` keys.
+2. Put `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `backend/.env` (git-ignored), or in the host's secret store. **Never commit them, or paste them into chats or issues.** Restart the API. The app only ever receives the key id, from `GET /api/payments/config`.
 3. Optional: add a webhook for `payment.captured` / `payment.failed` pointing at `https://<api>/api/payments/webhook`, and set `RAZORPAY_WEBHOOK_SECRET`.
 4. In the app, go to Wallet → Add money and enter ≥ ₹1,000 to trigger `RECHARGE100`. Pay with test card `4111 1111 1111 1111` (any future expiry and CVV) or UPI `success@razorpay`.
 
@@ -135,6 +149,7 @@ The payment flow works like this:
 - The client returns `razorpay_order_id|payment_id|signature`.
 - The server verifies the HMAC-SHA256 with a constant-time compare, then credits the wallet and the offer bonus in one transaction under the idempotency keys `payment:<id>` and `offer-bonus:<id>`.
 - The verify call and the webhook can both arrive, in either order, any number of times. The wallet is credited exactly once.
+- If the customer closes checkout, the payment is recorded as `CANCELLED` (no streak effect). A real failure is recorded as `FAILED` (it breaks that day's streak). Neither credits anything, and a later signed capture of the same order still credits exactly once.
 
 ---
 
@@ -146,10 +161,12 @@ The repository includes:
 - `web_panel/vercel.json` and `public/_redirects`: SPA rewrites for Vercel or Netlify.
 - `.github/workflows/ci.yml`: backend tests, web lint/build, and Flutter analyze/test.
 
+Verified locally: the Docker image builds. Against a fresh Postgres it applied all migrations, started in production mode, passed the health check, seeded, accepted the admin login, and enforced CORS.
+
 Steps:
-1. **Database + API:** on Render, create a *New → Blueprint* from this repository. When the service is live, open its shell and run `npx tsx prisma/seed.ts`. Check `GET https://<api>/api/health`. It should report `"database":"connected"`.
-2. **Admin panel:** import `web_panel/` into Vercel and set `VITE_API_BASE_URL=https://<api>/api`. Then add the Vercel URL to the API's `CORS_ORIGIN`.
-3. **APK:** `cd mobile_app && flutter build apk --release --dart-define=API_BASE_URL=https://<api>/api`. Upload `build/app/outputs/flutter-apk/app-release.apk` to a GitHub Release.
+1. **Database + API:** on Render, create a *New → Blueprint* from this repository. When the service is live, open its shell and run `SEED_ADMIN_PASSWORD='<choose one>' npx tsx prisma/seed.ts`. Check `GET https://<api>/api/health`. It should report `"database":"connected"`.
+2. **Admin panel:** import the repo into Vercel with root `web_panel/` and set `VITE_API_BASE_URL=https://<api>/api`. Then add the Vercel URL to the API's `CORS_ORIGIN`.
+3. **APK:** `cd mobile_app && flutter build apk --release --dart-define=API_BASE_URL=https://<api>/api`. Upload `build/app/outputs/flutter-apk/app-release.apk` to a GitHub Release. Release builds without `API_BASE_URL` show a configuration error instead of calling localhost.
 
 Full checklist: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
@@ -220,8 +237,9 @@ See [Features deliberately cut](#features-deliberately-cut) and [Roadmap](#next-
 
 ## Known limitations
 
-- **Not hosted yet.** Deployment is blocked on hosting-account access. Config files are ready but haven't been deployed. The Docker image hasn't been built locally because the Docker daemon wasn't running.
-- **Razorpay is untested end-to-end** with real test keys, because none were available. Signature verification, idempotency and offer crediting are covered by integration tests that use a test secret.
+- **Not hosted yet.** Deployment is blocked on hosting-account access. The Docker image is built and verified locally; the Render and Vercel configs are untested until deployed.
+- **Razorpay is untested end-to-end** with real test keys, because none were available. Signature verification, idempotency, offer crediting and failed/cancelled handling are covered by integration tests that use a test secret.
+- The admin password-login rate limit is held in memory (per instance), and there is no password-change UI. The admin password is set at seed time.
 - Proof photos are stored in Postgres (`bytea`), which is fine for a demo. In production they belong in object storage.
 - The offline shift token assumes the device clock isn't changed mid-shift (see Q3).
 - The scheduler runs inside the API process. With more than one instance it should move to a single worker or a DB-locked job.
@@ -247,3 +265,4 @@ This project was built with substantial help from **Claude Code (Anthropic, Clau
 
 - [Development setup](docs/DEVELOPMENT_SETUP.md) · [Architecture](docs/ARCHITECTURE.md) · [Database schema](docs/DATABASE_SCHEMA.md)
 - [API](docs/API_DOCUMENTATION.md) · [Deployment](docs/DEPLOYMENT.md) · [Development progress](DEVELOPMENT_PROGRESS.md)
+- [Test credentials](docs/TEST_CREDENTIALS.md) · [Final completion checklist](docs/FINAL_COMPLETION_CHECKLIST.md) · [Submission checklist](docs/SUBMISSION_CHECKLIST.md)
