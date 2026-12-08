@@ -1,6 +1,7 @@
 import axios, { AxiosError } from 'axios';
 
-export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:5001/api';
+// Production builds must set VITE_API_BASE_URL; only the dev server falls back to the local API.
+export const API_BASE_URL: string = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:5001/api' : '/api');
 const TOKEN_KEY = 'subah.admin.token';
 
 export const tokenStore = {

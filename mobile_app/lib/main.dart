@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
+import 'app/core/config/app_config.dart';
 import 'app/core/routes/app_pages.dart';
 import 'app/core/routes/app_routes.dart';
 import 'app/core/services/api_client.dart';
@@ -11,6 +12,10 @@ import 'app/data/local/offline_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (!AppConfig.isConfigured) {
+    runApp(const _MissingConfigApp());
+    return;
+  }
   await Get.putAsync(() => SessionService().init(), permanent: true);
   await Get.putAsync(() => ConnectivityService().init(), permanent: true);
   Get.put(ApiClient(), permanent: true);
@@ -30,6 +35,29 @@ class SubahApp extends StatelessWidget {
       themeMode: ThemeMode.light,
       initialRoute: AppRoutes.splash,
       getPages: AppPages.pages,
+    );
+  }
+}
+
+/// Shown only by a release build made without --dart-define=API_BASE_URL.
+class _MissingConfigApp extends StatelessWidget {
+  const _MissingConfigApp();
+
+  @override
+  Widget build(BuildContext context) {
+    return const MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'This build has no server address.\nRebuild with --dart-define=API_BASE_URL=https://<your-api>/api',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
