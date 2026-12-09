@@ -3,7 +3,7 @@ import { prisma } from '../../src/database/prisma';
 import { istInstant, toDbDate } from '../../src/utils/time';
 import { syncManifest } from '../../src/modules/deliveries/manifest.service';
 import { applyLockout } from '../../src/modules/deliveries/delivery.service';
-import { startShift, syncOffline } from '../../src/modules/rider/rider.service';
+import { getRoute, startShift, syncOffline } from '../../src/modules/rider/rider.service';
 import { balanceOf, resetDb, world } from '../fixtures';
 
 const TODAY = '2026-12-08';
@@ -39,6 +39,17 @@ describe('offline sync with server-issued shift evidence', () => {
     const replay = await syncOffline(w.rider.id, w.riderUser.id, 'device-1', shift.token, [action('offline-0655', phone('06:55'))], at('07:21'));
     expect(replay.results[0].status).toBe('DUPLICATE');
     expect(await balanceOf(w.customer.profile.id)).toBe(944);
+  });
+
+  it('rider load summary keeps not-delivered units as "to return to hub" after the lockout', async () => {
+    const { w } = await setup();
+    const before = await getRoute(w.rider.id, TODAY, at('06:00'));
+    const total = before.loadSummary.reduce((n, l) => n + l.totalQuantity, 0);
+    expect(before.loadSummary.reduce((n, l) => n + l.remainingQuantity, 0)).toBe(total);
+    await applyLockout(TODAY, at('07:00'));
+    const after = await getRoute(w.rider.id, TODAY, at('07:05'));
+    expect(after.loadSummary.reduce((n, l) => n + l.remainingQuantity, 0)).toBe(0);
+    expect(after.loadSummary.reduce((n, l) => n + l.returnQuantity, 0)).toBe(total);
   });
 
   it('works when the phone clock is 25 minutes fast', async () => {

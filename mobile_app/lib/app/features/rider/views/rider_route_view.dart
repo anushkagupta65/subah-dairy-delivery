@@ -167,7 +167,9 @@ class _LoadSummary extends StatelessWidget {
               subtitle: Text('${i['unitLabel']}', style: const TextStyle(color: RiderTheme.muted)),
               trailing: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Text('× ${i['totalQuantity']}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-                Text('${i['remainingQuantity']} left on bike', style: const TextStyle(color: RiderTheme.muted, fontSize: 12)),
+                Text('${i['remainingQuantity']} to deliver', style: const TextStyle(color: RiderTheme.muted, fontSize: 12)),
+                if (((i['returnQuantity'] ?? 0) as int) > 0)
+                  Text('${i['returnQuantity']} to return to hub', style: const TextStyle(color: RiderTheme.amber, fontSize: 12)),
               ]),
             ),
         ],

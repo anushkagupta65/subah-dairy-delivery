@@ -17,13 +17,15 @@ export async function getRoute(riderId: string, date: BusinessDate, now = new Da
     include: { items: true, route: true, proofs: { select: { id: true, type: true, capturedAt: true } } },
     orderBy: [{ stopSequence: 'asc' }, { createdAt: 'asc' }],
   });
-  const load = new Map<string, { productName: string; unitLabel: string; total: number; remaining: number }>();
+  const load = new Map<string, { productName: string; unitLabel: string; total: number; remaining: number; toReturn: number }>();
   for (const d of deliveries) {
     for (const i of d.items) {
       const k = i.productId;
-      const row = load.get(k) ?? { productName: i.productName, unitLabel: i.unitLabel, total: 0, remaining: 0 };
+      const row = load.get(k) ?? { productName: i.productName, unitLabel: i.unitLabel, total: 0, remaining: 0, toReturn: 0 };
       row.total += i.quantity;
       if (d.status === 'SCHEDULED' || d.status === 'OUT_FOR_DELIVERY') row.remaining += i.quantity;
+      // Not delivered (incl. missed window): still physically on the bike, goes back to the hub.
+      else if (d.status === 'FAILED') row.toReturn += i.quantity;
       load.set(k, row);
     }
   }
@@ -41,7 +43,7 @@ export async function getRoute(riderId: string, date: BusinessDate, now = new Da
       notDelivered: deliveries.filter((d) => d.status === 'FAILED').length,
       pending: deliveries.filter((d) => d.status === 'SCHEDULED' || d.status === 'OUT_FOR_DELIVERY').length,
     },
-    loadSummary: [...load.values()].map((l) => ({ productName: l.productName, unitLabel: l.unitLabel, totalQuantity: l.total, remainingQuantity: l.remaining })),
+    loadSummary: [...load.values()].map((l) => ({ productName: l.productName, unitLabel: l.unitLabel, totalQuantity: l.total, remainingQuantity: l.remaining, returnQuantity: l.toReturn })),
     stops: deliveries.map((d) => {
       const snap = d.addressSnapshot as Record<string, string | number | null>;
       return {
