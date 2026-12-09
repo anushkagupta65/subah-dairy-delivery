@@ -226,6 +226,7 @@ async function main() {
           ledgerAt: occurredAt,
           proof: { clientProofId: `seed-${d.id}`, capturedAt: occurredAt, latitude: 12.92 + Math.random() * 0.02, longitude: 77.62 + Math.random() * 0.03 },
         }),
+        { timeout: 30000 },
       );
     }
   }
