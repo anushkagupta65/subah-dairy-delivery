@@ -1,0 +1,11 @@
+node_modules/
+package-lock.json
+results_*.json
+screenshots/
+shots_small/
+report.html
+__pycache__/
+auto_*.json
+vitest.json
+flutter_tests.json
+logs/
