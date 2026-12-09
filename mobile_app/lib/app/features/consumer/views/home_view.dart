@@ -15,14 +15,6 @@ class HomeView extends StatelessWidget {
     final c = Get.find<HomeController>();
     final t = Theme.of(context).textTheme;
     return Scaffold(
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () async {
-          await Get.toNamed(AppRoutes.catalogue);
-          c.load();
-        },
-        icon: const Icon(Icons.add_shopping_cart),
-        label: const Text('Products'),
-      ),
       body: SafeArea(
         child: Obx(() => AsyncBody<Map<String, dynamic>>(
               loading: c.loading.value,
@@ -40,7 +32,7 @@ class HomeView extends StatelessWidget {
                 return RefreshIndicator(
                   onRefresh: c.load,
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, 96),
+                    padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.lg, AppSpacing.lg, AppSpacing.xl),
                     children: [
                       Text(d['greeting'] as String, style: t.headlineMedium),
                       const SizedBox(height: AppSpacing.xs),
@@ -59,7 +51,16 @@ class HomeView extends StatelessWidget {
                         Expanded(child: _StreakTile(streak: streak)),
                       ]),
                       const SizedBox(height: AppSpacing.xl),
-                      AppSectionHeader(title: 'Your subscriptions', actionLabel: 'Add', onAction: () => Get.toNamed(AppRoutes.catalogue)),
+                      // Catalogue entry (subscribe or buy once). Previously also a floating button, which
+                      // covered the "Offers for you → All" link (QA BUG-05); one entry point is enough.
+                      AppSectionHeader(
+                        title: 'Your subscriptions',
+                        actionLabel: 'Products',
+                        onAction: () async {
+                          await Get.toNamed(AppRoutes.catalogue);
+                          c.load();
+                        },
+                      ),
                       if (subs.isEmpty)
                         AppCard(
                           child: Column(children: [
